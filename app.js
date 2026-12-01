@@ -48,7 +48,7 @@ let state = { start:null, end:null, level:'campaign', sort:{key:'qlf',asc:false}
 const isFormsCamp = c => String(c).split('|').some(s=>s.trim().normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase()==='forms');
 const FORMS_LD = new Map(); for(const r of D.grain){ if(r.leads && isFormsCamp(r.campaign)) FORMS_LD.set(r.date,(FORMS_LD.get(r.date)||0)+r.leads); }
 function sumDaily(start,end){
-  const o={spend:0,impr:0,clicks:0,lpv:0,leads:0,qlf:0,sales:0,revenue:0,fleads:0,rok:0,rno:0,ag:0};   // ag = reuniões agendadas (agApply); rok/rno = qualificadas reais confirmadas/reprovadas pelo comercial (qlApply)
+  const o={spend:0,impr:0,clicks:0,lpv:0,leads:0,qlf:0,sales:0,revenue:0,fleads:0,rok:0,rno:0,ag:0,agw:0};   // agw = agendadas que viraram venda; ag = reuniões agendadas (agApply); rok/rno = qualificadas reais confirmadas/reprovadas pelo comercial (qlApply)
   for(const r of D.daily){ if(r.date>=start && r.date<=end){ for(const k in o) o[k]+=r[k]||0; o.fleads+=FORMS_LD.get(r.date)||0; } }
   return o;
 }
@@ -374,7 +374,7 @@ function renderFunnel(cur,prev){
   const cpaC=agC&&agC.n?cur.spend/agC.n:null, cpaP=agP&&agP.n?prev.spend/agP.n:null;
   const agRow = agC ? [{label:'📅 Reuniões agendadas', val:int(agC.n), sk:'Custo por agendamento', sv:cpaC!=null?money(cpaC):'—', sd:(cpaC!=null&&cpaP!=null)?deltaHTML(cpaC,cpaP,false):'',
        x2:`MQL que agendaram: <b>${pct(safe(agC.n,c.qlf)*100)}</b> <span class="sub">(${int(agC.n)} de ${int(c.qlf)})</span>`,
-       rl:'Agendadas que compraram', rv:`${pct(safe(agC.won,agC.n)*100)} <span class="sub">(${int(agC.won)})</span>`, d:'', hl:true}] : [];
+       rl:'🤝 Conversão de reunião', rv:`${pct(safe(agC.won,agC.n)*100)} <span class="sub">(${int(agC.won)} de ${int(agC.n)} viraram venda)</span>`, d:(agP&&agP.n)?deltaHTML(safe(agC.won,agC.n)*100,safe(agP.won,agP.n)*100):'', hl:true}] : [];
   const rows=[
     {label:'Impressões', val:int(c.impr), sk:'CPM', sv:money(c.cpm), rl:'CTR', rv:pct(c.ctr), d:deltaHTML(c.ctr,p.ctr)},
     {label:'Link Clicks', val:int(c.clicks), sk:'CPC', sv:money(c.cpc), rl:'CR (clique → LP)', rv:pct(c.cr), d:deltaHTML(c.cr,p.cr)},
@@ -417,8 +417,8 @@ function renderInvest(cur){
 
 // ---- optimization table ----
 const expanded = new Set();
-function nodeM(){ return {spend:0,impr:0,clicks:0,lpv:0,leads:0,qlf:0,sales:0,revenue:0,fleads:0,rok:0,rno:0,ag:0}; }
-function addM(o,r){ o.spend+=r.spend;o.impr+=r.impr;o.clicks+=r.clicks;o.lpv+=r.lpv;o.leads+=r.leads;o.qlf+=r.qlf;o.sales+=r.sales;o.revenue+=r.revenue;o.rok+=r.rok||0;o.rno+=r.rno||0;o.ag+=r.ag||0;
+function nodeM(){ return {spend:0,impr:0,clicks:0,lpv:0,leads:0,qlf:0,sales:0,revenue:0,fleads:0,rok:0,rno:0,ag:0,agw:0}; }
+function addM(o,r){ o.spend+=r.spend;o.impr+=r.impr;o.clicks+=r.clicks;o.lpv+=r.lpv;o.leads+=r.leads;o.qlf+=r.qlf;o.sales+=r.sales;o.revenue+=r.revenue;o.rok+=r.rok||0;o.rno+=r.rno||0;o.ag+=r.ag||0;o.agw+=r.agw||0;
   if(r.leads && isFormsCamp(r.campaign)) o.fleads+=r.leads; }
 function buildTree(start,end){
   const camps=new Map();
@@ -461,6 +461,7 @@ function treeRow(node,level,hasKids){
     <td>${realCost(m)}</td>
     <td>${int(m.ag)}</td>
     <td>${m.ag>0&&m.spend>0?money(m.spend/m.ag):'—'}</td>
+    <td>${m.ag>0?`<span title="${int(m.agw)} de ${int(m.ag)} reuniões viraram venda">${pct(m.agw/m.ag*100)}</span>`:'—'}</td>
     <td>${m.qlf>0?pct(txv):'—'}</td>
     <td>${int(m.sales)}</td>
     <td>${m.sales>0?money(cac):'—'}</td>
@@ -495,6 +496,7 @@ const TREE_COLS=[
   {k:'cplreal',l:'CPL QLF real',b:'lo',v:m=>realM(m).cost,t:'CPL QLF ÷ taxa real'},
   {k:'ag',l:'📅 Agendadas',b:'hi',v:m=>m.ag,t:'Reuniões agendadas na Clint, pelo dia do agendamento, na campanha/conjunto/anúncio de origem da lead'},
   {k:'cpag',l:'Custo/agend.',b:'lo',v:m=>m.ag>0?m.spend/m.ag:null,t:'Gasto ÷ reuniões agendadas'},
+  {k:'agconv',l:'🤝 Conv. reunião',b:'hi',v:m=>m.ag>0?m.agw/m.ag*100:null,t:'Reuniões agendadas que viraram venda (negócio ganho na Clint) ÷ reuniões agendadas'},
   {k:'txv',l:'Conv. Venda',b:'hi',v:m=>m.qlf>0?m.sales/m.qlf*100:null},
   {k:'sales',l:'Vendas',b:'hi',v:m=>m.sales},
   {k:'cac',l:'CAC',b:'lo',v:m=>m.sales>0?m.spend/m.sales:null},
@@ -530,7 +532,7 @@ function renderTable(){
 // (top 8 por verba; com item selecionado no nível, só a linha dele). Linhas: Custo MQL, CPL, MQL, Leads, Vendas ou Investimento.
 const OV = { sel:{camp:null,adset:null,ad:null}, metric:'cplq', sort:{0:{k:'spend',rev:false},1:{k:'spend',rev:false},2:{k:'spend',rev:false}} };
 const OV_PAL=['#0f5ba8','#e9a23b','#2e9e3f','#d4544a','#9b59b6','#4aa3e8','#5b6b7b','#c06d1f'];
-const OV_LM=[{k:'cplq',l:'Custo MQL',cost:true},{k:'cpl',l:'CPL',cost:true},{k:'qlf',l:'MQL'},{k:'txreal',l:'% real',pct:true},{k:'ag',l:'Agendadas'},{k:'cpag',l:'Custo/agend.',cost:true},{k:'leads',l:'Leads'},{k:'sales',l:'Vendas'},{k:'spend',l:'Investimento',money:true}];
+const OV_LM=[{k:'cplq',l:'Custo MQL',cost:true},{k:'cpl',l:'CPL',cost:true},{k:'qlf',l:'MQL'},{k:'txreal',l:'% real',pct:true},{k:'ag',l:'Agendadas'},{k:'cpag',l:'Custo/agend.',cost:true},{k:'agconv',l:'Conv. reunião',pct:true},{k:'leads',l:'Leads'},{k:'sales',l:'Vendas'},{k:'spend',l:'Investimento',money:true}];
 const crSeg = c => { const p=String(c).split('|').map(s=>s.trim()).filter(Boolean); return p.length?p[p.length-1]:String(c); };
 const crCampLabel = c => { const dt=(String(c).match(/(\d{2})\/(\d{2})\/\d{4}/)||[]); return pretty(crSeg(c))+(dt[1]?` · ${dt[1]}/${dt[2]}`:''); };
 const ovLM = () => OV_LM.find(x=>x.k===OV.metric)||OV_LM[0];
@@ -539,6 +541,7 @@ function ovVal(d,k){ k=k||OV.metric;
   if(k==='cpl') return d.leads>0?d.spend/d.leads:null;
   if(k==='txreal') return realM(d).rate;
   if(k==='cpag') return (d.ag>0&&d.spend>0)?d.spend/d.ag:null;
+  if(k==='agconv') return d.ag>0?(d.agw||0)/d.ag*100:null;
   return d[k==='rev'?'revenue':k]; }
 function ovFmt(v,k){ k=k||OV.metric; if(v==null) return '—'; const lm=OV_LM.find(x=>x.k===k);
   if(lm&&lm.pct) return pct(v);
@@ -546,7 +549,7 @@ function ovFmt(v,k){ k=k||OV.metric; if(v==null) return '—'; const lm=OV_LM.fi
 function ovAx(v){ const lm=ovLM(); if(lm.pct) return `${Math.round(v)}%`; return (lm.cost||lm.money) ? (v>=1000?`R$ ${n1(v/1000)}k`:`R$ ${int(v)}`) : n1(v); }
 function ovM(n){ const pl=n.leads-(n.fleads||0); return {
   cpl:n.leads>0?n.spend/n.leads:null, cplq:n.qlf>0?n.spend/n.qlf:null, txq:n.leads>0?n.qlf/n.leads*100:null,
-  txreal:realM(n).rate, cplreal:realM(n).cost, cpag:(n.ag>0&&n.spend>0)?n.spend/n.ag:null,
+  txreal:realM(n).rate, cplreal:realM(n).cost, cpag:(n.ag>0&&n.spend>0)?n.spend/n.ag:null, agconv:n.ag>0?(n.agw||0)/n.ag*100:null,
   cac:(n.sales>0&&n.spend>0)?n.spend/n.sales:null, roas:n.spend>0?n.revenue/n.spend:null,
   cpm:n.impr>0?n.spend/n.impr*1000:null, ctr:n.impr>0?n.clicks/n.impr*100:null, connect:n.clicks>0?n.lpv/n.clicks*100:null,
   conv:(n.lpv>0 && !(n.fleads>0&&pl<=0))?pl/n.lpv*100:null }; }
@@ -577,6 +580,7 @@ const OV_COLS=[
   {k:'cplreal',l:'Custo MQL real',b:'lo',v:(o,x)=>x.cplreal},
   {k:'ag',l:'📅 Agendadas',b:'hi',v:o=>o.m.ag},
   {k:'cpag',l:'Custo/agend.',b:'lo',v:(o,x)=>x.cpag},
+  {k:'agconv',l:'🤝 Conv. reunião',b:'hi',v:(o,x)=>x.agconv},
   {k:'sales',l:'Vendas',b:'hi',v:o=>o.m.sales},
   {k:'cac',l:'CAC',b:'lo',v:(o,x)=>x.cac},
   {k:'rev',l:'Receita',b:'hi',v:o=>o.m.revenue},
@@ -606,7 +610,7 @@ function ovTable(elId,title,hint,list,level,avg){
       <td>${money(m.spend)}</td><td>${int(m.leads)}</td><td>${x.cpl!=null?money(x.cpl):'—'}</td>
       <td>${int(m.qlf)}</td><td>${ovPill(x.cplq,avg)}</td><td>${x.txq!=null?pct(x.txq):'—'}</td>
       <td>${int(m.rok)}</td><td>${realPct(m)}</td><td>${realCost(m)}</td>
-      <td>${int(m.ag)}</td><td>${x.cpag!=null?money(x.cpag):'—'}</td>
+      <td>${int(m.ag)}</td><td>${x.cpag!=null?money(x.cpag):'—'}</td><td>${x.agconv!=null?`<span title="${int(m.agw||0)} de ${int(m.ag)} reuniões viraram venda">${pct(x.agconv)}</span>`:'—'}</td>
       <td>${int(m.sales)}</td><td>${x.cac!=null?money(x.cac):'—'}</td><td>${money(m.revenue)}</td><td>${x.roas!=null?fmtRoas(x.roas):'—'}</td>
       <td>${x.cpm!=null?money(x.cpm):'—'}</td><td>${x.ctr!=null?pct(x.ctr):'—'}</td><td>${x.connect!=null?pct(x.connect):'—'}</td><td>${x.conv!=null?pct(x.conv):'—'}</td></tr>`; }).join('');
   el.innerHTML=`<div class="ov-th"><b>${title}</b><span>${hint} · ${int(list.length)} ${list.length===1?'item':'itens'}</span></div>
@@ -623,7 +627,7 @@ function ovLines(groups,elId,level){
   else if(level===2&&s.ad!=null) sub=groups.filter(g=>g.camp===s.camp&&g.adset===s.adset&&g.ad===s.ad);
   const top=sub.filter(g=>g.m.spend>0).slice(0,8), solo=top.length===1;
   if(!top.length){ el.innerHTML='<div class="ov-empty">Sem verba no período para traçar as linhas.</div>'; return; }
-  for(const g of top){ const mp=new Map(); for(const r of g.rows){ let d=mp.get(r.date); if(!d){ d={spend:0,leads:0,qlf:0,sales:0,revenue:0,rok:0,rno:0,ag:0}; mp.set(r.date,d); } d.spend+=r.spend; d.leads+=r.leads; d.qlf+=r.qlf; d.sales+=r.sales; d.revenue+=r.revenue; d.rok+=r.rok||0; d.rno+=r.rno||0; d.ag+=r.ag||0; } g.map=mp; }
+  for(const g of top){ const mp=new Map(); for(const r of g.rows){ let d=mp.get(r.date); if(!d){ d={spend:0,leads:0,qlf:0,sales:0,revenue:0,rok:0,rno:0,ag:0,agw:0}; mp.set(r.date,d); } d.spend+=r.spend; d.leads+=r.leads; d.qlf+=r.qlf; d.sales+=r.sales; d.revenue+=r.revenue; d.rok+=r.rok||0; d.rno+=r.rno||0; d.ag+=r.ag||0; d.agw+=r.agw||0; } g.map=mp; }
   const dset=new Set(); top.forEach(g=>{ for(const [dt,d] of g.map) if(d.spend>0) dset.add(dt); });
   if(lm.pct && !top.some(g=>[...g.map.values()].some(d=>ovVal(d)!=null))){ el.innerHTML='<div class="ov-empty">O comercial ainda não avaliou nenhuma lead destes itens no período.</div>'; return; }
   const dates=[...dset].sort(), n=dates.length;
@@ -1180,8 +1184,8 @@ const cxG = k => `<svg class="cx-g ${k}" viewBox="0 0 16 18" aria-hidden="true">
 // agregado de um intervalo (com vendedora: vendas/receita só dela)
 function cxAgg(a,b,seller){ const s=sumDaily(a,b), ap=apSold(a,b); let sales=s.sales, rev=s.revenue;
   if(seller){ sales=0; rev=0; for(const r of arr(D.sellers)){ if(r.seller===seller && r.date>=a && r.date<=b){ sales+=r.sales; rev+=r.revenue; } } }
-  const ag=AG?agCount(a,b,seller).n:0;
-  return {spend:s.spend,leads:s.leads,qlf:s.qlf,ag,sales,rev,apn:ap.n,apv:ap.v,days:Math.max(1,dayspan(a,b))}; }
+  const agx=AG?agCount(a,b,seller):{n:0,won:0}, ag=agx.n, agw=agx.won;
+  return {spend:s.spend,leads:s.leads,qlf:s.qlf,ag,agw,sales,rev,apn:ap.n,apv:ap.v,days:Math.max(1,dayspan(a,b))}; }
 // métricas (add = somável; den = denominador da razão -> "—" quando zero; sel = muda com a vendedora; noSel = sem sentido com vendedora)
 const CX_M = [
   {k:'spend', l:'Investimento', f:m0, add:true, dir:0},
@@ -1192,6 +1196,8 @@ const CX_M = [
   {k:'cplq', l:'CPL qualificado', f:m0, v:o=>safe(o.spend,o.qlf), den:o=>o.qlf, dir:-1},
   {k:'ag', l:'📅 Reuniões agendadas', f:int, add:true, dir:1, sel:true},
   {k:'cpag', l:'📅 Custo por agendamento', f:m0, v:o=>safe(o.spend,o.ag), den:o=>o.ag, dir:-1, noSel:true},
+  {k:'agw', l:'🤝 Vendas das reuniões', f:int, add:true, dir:1, sel:true},
+  {k:'agconv', l:'🤝 Conversão de reunião', f:pct, v:o=>safe(o.agw,o.ag)*100, den:o=>o.ag, dir:1, sel:true},
   {k:'sales', l:'Vendas do Cocktail', f:int, add:true, dir:1, sel:true},
   {k:'rev', l:'Receita do Cocktail', f:m0, add:true, dir:1, sel:true},
   {k:'ticket', l:'Ticket médio', f:m0, v:o=>safe(o.rev,o.sales), den:o=>o.sales, dir:0, sel:true},
@@ -1263,7 +1269,7 @@ function renderCxComp(){
   const el=document.getElementById('cxComp'); if(!el) return;
   const days=[]; for(let i=6;i>=0;i--){ const d=fmtD(addDays(parseD(state.end),-i)); if(d>=state.start) days.push(d); }
   const cols=days.map(d=>({d,o:cxAgg(d,d)})), tot=cxAgg(state.start,state.end);
-  const ms=['spend','leads','qlf','cplq','ag','cpag','sales','rev','roas','apn','roasap'].map(cxM);
+  const ms=['spend','leads','qlf','cplq','ag','cpag','agconv','sales','rev','roas','apn','roasap'].map(cxM);
   el.innerHTML=`<thead><tr class="cx-band"><th></th><th colspan="${cols.length}">Últimos ${cols.length} dias do período</th><th colspan="2" class="cx-tot">Período</th></tr>
     <tr><th>Métrica</th>${cols.map(c=>`<th class="${c.d===CX_TODAY?'cx-today':''}">${cxDM(c.d)}<small>${c.d===CX_TODAY?'hoje':WD[parseD(c.d).getDay()]}</small></th>`).join('')}
     <th class="cx-tot">Total<small>${cxDM(state.start)} → ${cxDM(state.end)}</small></th><th class="cx-tot">Média/dia<small>${int(tot.days)} dias</small></th></tr></thead>
@@ -1752,7 +1758,7 @@ function renderDaily(){
     cpr=mm('cpr',r=>r.rok>0&&r.spend>0),ag=mm('ag'),cag=mm('cpag',r=>r.ag>0&&r.spend>0),agr=mm('agr',r=>r.rok>0),vag=mm('vag',r=>r.ag>0);
   const cell=(ok,v,rng,mode,fmt)=>ok?`<td style="${heat(v,rng[0],rng[1],mode)}">${fmt(v)}</td>`:'<td>—</td>';
   document.querySelector('#dailyTable thead').innerHTML=
-    '<tr><th>Dia</th><th>Investimento</th><th>CPM</th><th>CPC</th><th>Connect Rate</th><th>Conv. de página</th><th>Leads</th><th>CPL</th><th>QLF</th><th>CPL QLF</th><th>% QLF</th><th title="Confirmadas pelo comercial na aba Qualificação Comercial">QLF real</th><th title="Confirmadas ÷ avaliadas pelo comercial">% real</th><th title="Investimento do dia ÷ MQL real do dia">Custo MQL real</th><th title="Reuniões agendadas na Clint (dia do agendamento) · quantas delas viraram venda">Agendamentos</th><th title="Investimento do dia ÷ agendamentos do dia">Custo/agend.</th><th title="Agendamentos ÷ MQL real do dia">% agend. s/ MQL real</th><th title="Reuniões agendadas no dia que viraram venda ÷ agendamentos do dia">Venda s/ agend.</th><th>Vendas</th><th>CTR</th></tr>';
+    '<tr><th>Dia</th><th>Investimento</th><th>CPM</th><th>CPC</th><th>Connect Rate</th><th>Conv. de página</th><th>Leads</th><th>CPL</th><th>QLF</th><th>CPL QLF</th><th>% QLF</th><th title="Confirmadas pelo comercial na aba Qualificação Comercial">QLF real</th><th title="Confirmadas ÷ avaliadas pelo comercial">% real</th><th title="Investimento do dia ÷ MQL real do dia">Custo MQL real</th><th title="Reuniões agendadas na Clint (dia do agendamento) · quantas delas viraram venda">Agendamentos</th><th title="Investimento do dia ÷ agendamentos do dia">Custo/agend.</th><th title="Agendamentos ÷ MQL real do dia">% agend. s/ MQL real</th><th title="Reuniões agendadas no dia que viraram venda ÷ agendamentos do dia">🤝 Conv. reunião</th><th>Vendas</th><th>CTR</th></tr>';
   document.querySelector('#dailyTable tbody').innerHTML = rows.length ? rows.map(r=>`<tr>
     <td>${r.date.slice(8,10)}/${r.date.slice(5,7)}</td>
     <td style="${heat(r.spend,sp[0],sp[1],'vol')}">${money(r.spend)}</td>
@@ -1965,10 +1971,10 @@ function agApply(){ if(AG_APPLIED||!AG) return; AG_APPLIED=true;
   const info=new Map(); QL_ROWS.forEach(r=>{ if(!info.has(r.id)) info.set(r.id,r); });
   const gm=new Map(); D.grain.forEach(r=>gm.set(qlKey(r.date,r.campaign,r.adset,r.ad),r));
   const dm=new Map(); D.daily.forEach(r=>dm.set(r.date,r));
-  for(const a of AG_ROWS){ const d=dm.get(a.d); if(d) d.ag=(d.ag||0)+1;
+  for(const a of AG_ROWS){ const w=a.res===2?1:0; const d=dm.get(a.d); if(d){ d.ag=(d.ag||0)+1; d.agw=(d.agw||0)+w; }
     const q=info.get(a.id); if(!q) continue; const k=qlKey(a.d,q.camp,q.adset,q.ad); let g=gm.get(k);
-    if(!g){ g={date:a.d,campaign:q.camp,adset:q.adset,ad:q.ad,spend:0,impr:0,clicks:0,lpv:0,leads:0,qlf:0,sales:0,revenue:0,ag:0}; D.grain.push(g); gm.set(k,g); }
-    g.ag=(g.ag||0)+1; } }
+    if(!g){ g={date:a.d,campaign:q.camp,adset:q.adset,ad:q.ad,spend:0,impr:0,clicks:0,lpv:0,leads:0,qlf:0,sales:0,revenue:0,ag:0,agw:0}; D.grain.push(g); gm.set(k,g); }
+    g.ag=(g.ag||0)+1; g.agw=(g.agw||0)+w; } }
 function qlApply(){   // soma as marcações em daily/grain: daí em diante sumDaily, árvore e V2 enxergam rok/rno como qualquer outra métrica
   agApply();
   for(const r of D.grain){ r.rok=0; r.rno=0; } for(const r of D.daily){ r.rok=0; r.rno=0; }
