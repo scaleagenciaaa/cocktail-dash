@@ -12,9 +12,10 @@ var FORMS_ID = '1HuURt5bclbK2lUhbnDWvYmlwQowif-gFoVl_HV3Ukws', FORMS_GID = '0';
 // Página "Lista de espera Ápice" (cardinigro.com.br/lista-de-espera-apice): planilha FECHADA, lida com a conta que publicou
 // este script (editora). GET ?a=espera devolve só código da lead + data + UTMs + faixa de faturamento, sem nome/e-mail/WhatsApp/CNPJ.
 var ESPERA_ID = '1dSTS8qnRONQMC-GJQa0znhTJC0gat0MmViZVEWqqMyw';
-// Planilha de compradoras do Ápice (ficou FECHADA em 23/11/2026). GET ?a=apice devolve só as colunas que a dash usa
-// (situação, data do coquetel, valor, sinal, parcelas); nome e e-mail saem como CÓDIGO (hash), nunca em texto.
-var APICE_ID = '1bclGSGY51UvnFwY2zrRgwwrEXJL2Dgu8sb6OStGWNUE', APICE_GID = 1900437058;
+// Planilha de vendas do Ápice (FECHADA). Desde 01/12/2026 = "Vendas Mastermind", aba "Vendas Geral" (situação Ativa/
+// Finalizadas/Cancelada, coquetel, entrada, valor, ciclo, vendedora, plataformas, sinal, parcelas e as datas de cada parcela).
+// GET ?a=apice devolve TODAS as colunas, menos telefone e nº de NF; nome e e-mail saem como CÓDIGO (hash), nunca em texto.
+var APICE_ID = '1ZmCqIh9qTKhRUVWNDPC97m2Sztml_ObufPYn-29BWdU', APICE_GID = 1372433191, APICE_TAB = 'Vendas Geral';
 // Leads das páginas novas do site (/cocktail-2/, /cocktail-faturamento/...): planilha pública, só nome + e-mail para a aba de qualificação.
 var PAGINAS_ID = '1JIkigyuhaUZvR0XZA7NIOeb32R79E5KgHXKNZch6jbA', PAGINAS_GID = '1965133706';
 var PUBLIC_LIST = 'https://scaleagenciaaa.github.io/cocktail-dash/data-qual.js';
@@ -281,18 +282,21 @@ function nameId_(k) {   // igual ao NameHash do build.ps1
   return 'n' + h;
 }
 function apice_() {   // público e sem dados pessoais; cache de 5 min
-  var raw = getBig_('apc'); if (raw) return JSON.parse(raw);
-  var ss = SpreadsheetApp.openById(APICE_ID), shs = ss.getSheets(), sh = shs[0];
+  var raw = getBig_('apc2'); if (raw) return JSON.parse(raw);
+  var ss = SpreadsheetApp.openById(APICE_ID), shs = ss.getSheets(), sh = null;
   for (var s = 0; s < shs.length; s++) if (shs[s].getSheetId() === APICE_GID) { sh = shs[s]; break; }
+  if (!sh) sh = ss.getSheetByName(APICE_TAB);
+  if (!sh) return { ok: false, err: 'aba ' + APICE_TAB + ' nao encontrada' };
   var v = sh.getDataRange().getDisplayValues(), hi = -1;
   for (var i = 0; i < Math.min(8, v.length); i++) { var j = deac_(v[i].join('|')); if (j.indexOf('email') >= 0 && j.indexOf('situa') >= 0) { hi = i; break; } }
   if (hi < 0) return { ok: false, err: 'cabecalho (EMAIL + SITUACAO) nao encontrado' };
-  var H = v[hi].map(function (x) { return nameKey_(x); }), hasCoq = H.some(function (h) { return h.indexOf('coquetel') >= 0; });
+  var H = v[hi].map(function (x) { return nameKey_(x); });
   var keep = [], kind = {};
   H.forEach(function (h, k) {
+    if (/telefone|whats|celular|cpf|cnpj/.test(h) || /^n.? ?nf/.test(h)) return;   // dado pessoal / nº de nota: nunca sai
     if (h.indexOf('nome') >= 0) { keep.push(k); kind[k] = 'n'; }
     else if (h.indexOf('email') >= 0 || h.indexOf('e-mail') >= 0) { keep.push(k); kind[k] = 'e'; }
-    else if (/situa|coquetel|^valor|sinal|entrada|qntd|qtd|quantidade/.test(h) || (!hasCoq && /^data/.test(h))) keep.push(k);
+    else keep.push(k);
   });
   var rows = v.map(function (r, i) {
     return keep.map(function (k) {
@@ -304,6 +308,6 @@ function apice_() {   // público e sem dados pessoais; cache de 5 min
     });
   });
   var p = { ok: true, at: Date.now(), rows: rows };
-  try { putBig_('apc', JSON.stringify(p), 300); } catch (e) { }
+  try { putBig_('apc2', JSON.stringify(p), 300); } catch (e) { }
   return p;
 }
