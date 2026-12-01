@@ -3,7 +3,7 @@
 const D = window.DASH_DATA;
 const OBJ = window.DASH_OBJ || {};
 const INS = window.DASH_INSIGHTS || {};
-const APICE = window.DASH_APICE || {};   // vendas do Ápice (planilha VENDAS MASTERMIND, só Ativas) -> caixa, recorrente, ROAS com Ápice
+const APICE = window.DASH_APICE || {};   // vendas do Ápice (Vendas Mastermind · Vendas Geral: Ativa + Finalizadas + manuais) -> caixa, recorrente, ROAS com Ápice
 const PF = window.DASH_PERFIL || {};   // por pessoa (leads qualificadas + compras) -> Objeções/Compradoras/Tempo filtráveis por data
 const ASC = window.DASH_ASC || {};
 const DATAS = window.DASH_DATAS || {};
@@ -141,13 +141,20 @@ function renderReceita(cur,prev){
 }
 
 // ===================== Ápice: caixa, receita recorrente e ROAS com Ápice =====================
-// Regra do cliente: a ENTRADA (sinal) entra no dia do coquetel; o resto, (valor − entrada) ÷ qtd de parcelas, entra
-// todo dia 1 a partir do mês seguinte. Só mulheres com situação "Ativa". "Hoje" é o dia real (o cronograma é fixo).
+// Fonte (01/12/2026): planilha "Vendas Mastermind", aba "Vendas Geral". Vendas = Ativa + Finalizadas (Cancelada fica
+// FORA de vendido/caixa/ROAS e aparece só no raio-x). Caixa pelas DATAS REAIS: entrada no dia do sinal e cada parcela na
+// data marcada na planilha (pd). Renovação (2º ciclo, sem Cocktail) entra no caixa mas não no ROAS. Vendas manuais (man)
+// = confirmadas e ainda fora da planilha: entram em vendido/ROAS pela data do Cocktail, sem caixa ("dados sendo preenchidos").
 const AP_SALES = arr(APICE.sales).filter(s=>s && s.v>0);
+const AP_CANC = arr(APICE.canc);
+const AP_MAN = APICE.manual || {n:0};
+const apPD = s => Array.isArray(s.pd) ? s.pd : (s.d ? Array.from({length:s.n||0},(_,i)=>{ const [y,m]=s.d.split('-').map(Number); return fmtD(new Date(y,m+i,1)); }) : []);
+const apDay = s => s.d || s.e || s.sd || '';   // dia da venda p/ período (renovação/indicação = dia da entrada)
 const AP_EV = [];   // eventos de caixa {d, k:'s' entrada | 'p' parcela, v}
-for(const s of AP_SALES){ if(!s.d) continue; const [y,m]=s.d.split('-').map(Number);
-  if(s.s>0) AP_EV.push({d:s.d,k:'s',v:s.s});
-  for(let i=1;i<=(s.n||0);i++) AP_EV.push({d:fmtD(new Date(y,m-1+i,1)),k:'p',v:s.p}); }
+for(const s of AP_SALES){ if(s.man) continue;
+  const ds = Array.isArray(s.pd) ? (s.sd||s.d||s.e) : s.d;
+  if(s.s>0 && ds) AP_EV.push({d:ds,k:'s',v:s.s});
+  for(const d of apPD(s)) AP_EV.push({d,k:'p',v:s.p}); }
 const AP_TODAY = fmtD(new Date());
 const MES = ['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
 const MES_F = ['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
@@ -166,17 +173,17 @@ function renderApCash(){
   const D2=v=>v.split('-').reverse().join('/');
   el.innerHTML=`
     <div class="apc-head"><span class="apc-crown">👑</span><div><div class="apc-title">Caixa do Ápice</div>
-      <div class="apc-sub">entrada no dia do coquetel + parcelas todo dia 1 · só vendas ativas da planilha do Ápice</div></div></div>
+      <div class="apc-sub">entrada no dia do sinal + parcelas nas datas da planilha · Ativas + Finalizadas (Vendas Mastermind)</div></div></div>
     <div class="apc-grid">
       <div class="apc-tile apc-now">
         <div class="apc-k">Entrou este mês <span>· ${monthName(m0)}</span></div>
         <div class="apc-v">${money(now.t)}</div>
-        <div class="apc-d">parcelas do dia ${D2(m0)}: <b>${money(now.p)}</b> <span class="sub">(${int(now.nP)})</span><br>entradas de vendas do mês: <b>${money(now.s)}</b> <span class="sub">(${int(now.nS)})</span></div>
+        <div class="apc-d">parcelas do mês até hoje: <b>${money(now.p)}</b> <span class="sub">(${int(now.nP)})</span><br>entradas de vendas do mês: <b>${money(now.s)}</b> <span class="sub">(${int(now.nS)})</span></div>
       </div>
       <div class="apc-tile apc-next">
         <div class="apc-k">Previsão próximo mês <span>· ${monthName(n0)}</span></div>
         <div class="apc-v">${money(nxt.t)}</div>
-        <div class="apc-d"><b>${int(nxt.nP)}</b> parcelas caem no dia ${D2(n0)}<br><span class="sub">não inclui entradas de vendas novas que ainda vão acontecer</span></div>
+        <div class="apc-d"><b>${int(nxt.nP)}</b> parcelas marcadas para ${monthName(n0)}<br><span class="sub">não inclui entradas de vendas novas que ainda vão acontecer${AP_MAN.n?` nem as ${int(AP_MAN.n)} vendas manuais (parcelas sendo preenchidas)`:''}</span></div>
       </div>
       <div class="apc-tile">
         <div class="apc-k">No período selecionado <span>· ${D2(state.start)} → ${D2(state.end)}</span></div>
@@ -187,28 +194,35 @@ function renderApCash(){
 }
 
 // aba Ápice: receita recorrente (parcelas do mês) + caixa total + gráfico mês a mês + vendas por Cocktail + avisos da planilha
-function apSaleState(s){   // por venda: parcelas já pagas até hoje, recebido, a receber, parcela no mês atual, último mês
-  if(!s.d) return null;
-  const [y,m]=s.d.split('-').map(Number), [c0,c1]=monthRange(0); let paid=0, now=0, last=s.d;
-  for(let i=1;i<=(s.n||0);i++){ const dd=fmtD(new Date(y,m-1+i,1)); if(dd<=AP_TODAY) paid++; if(dd>=c0&&dd<=c1) now+=s.p; last=dd; }
-  const sinalPaid = s.d<=AP_TODAY ? s.s : 0;
-  return {paid, rec:sinalPaid+paid*s.p, rest:(s.v-sinalPaid-paid*s.p), now, last, active:paid<(s.n||0)};
+function apSaleState(s){   // por venda: parcelas com data até hoje, recebido, a receber, parcela no mês atual, última parcela
+  if(s.man) return {paid:0, rec:0, rest:s.v, now:0, last:'', active:true, man:true};
+  const pd=apPD(s), ds=Array.isArray(s.pd)?(s.sd||s.d||s.e):s.d; if(!pd.length && !ds) return null;
+  const [c0,c1]=monthRange(0); let paid=0, now=0, last=ds||'';
+  for(const dd of pd){ if(dd<=AP_TODAY) paid++; if(dd>=c0&&dd<=c1) now+=s.p; if(dd>last) last=dd; }
+  const sinalPaid = ds && ds<=AP_TODAY ? s.s : 0;
+  return {paid, rec:sinalPaid+paid*s.p, rest:Math.max(0,s.v-sinalPaid-paid*s.p), now, last, active:paid<pd.length};
 }
 // período da aba Ápice: segue o seletor; se começa no 1º dia da dash ("Tudo"), abre pra trás (vendas de 2025) e
-// inclui as vendas sem data (indicação) — que não dá pra pôr em nenhum período específico
+// inclui as vendas sem data nenhuma — que não dá pra pôr em nenhum período específico
 function apRange(){ const all=state.start<=DMIN; return {a:all?'0000-01-01':state.start, b:state.end, all}; }
-function apSalesIn(r){ return AP_SALES.filter(s=> s.d ? (s.d>=r.a && s.d<=r.b) : r.all); }
+function apSalesIn(r){ return AP_SALES.filter(s=>{ const d=apDay(s); return d ? (d>=r.a && d<=r.b) : r.all; }); }
+function apCancIn(r){ return AP_CANC.filter(s=>{ const d=s.d||s.e||''; return d ? (d>=r.a && d<=r.b) : r.all; }); }
 function renderApiceFin(){
   const hero=document.getElementById('apFin'); if(!hero) return;
   const r=apRange(), D2=v=>v.split('-').reverse().join('/');
   const perLbl = r.all ? `tudo (desde a 1ª venda, ${AP_SALES.filter(s=>s.d).map(s=>s.d).sort()[0]?D2(AP_SALES.filter(s=>s.d).map(s=>s.d).sort()[0]):'—'}) até ${D2(r.b)}` : `${D2(r.a)} → ${D2(r.b)}`;
-  document.getElementById('apFinIntro').innerHTML =
-    `Vendas do Ápice da planilha <b>VENDAS MASTERMIND</b> (${int(APICE.ativas||0)} ativas${APICE.inativas?`, ${int(APICE.inativas)} inativas fora`:''}), no período <b>${perLbl}</b>. Regra de caixa: a <b>entrada</b> entra no dia do coquetel e o resto vira <b>parcelas iguais todo dia 1</b>, a partir do mês seguinte. Em <b>Tudo</b> entram também as vendas de 2025 e as sem data. Dados de ${APICE.generatedAtBR||'—'} (atualiza a cada 3h).`;
+  const newFmt = APICE.finalizadas!=null;
+  document.getElementById('apFinIntro').innerHTML = newFmt
+    ? `Vendas do Ápice da planilha <b>Vendas Mastermind · aba Vendas Geral</b>: <b>${int(APICE.ativasN||0)} ativas</b> + <b>${int(APICE.finalizadas||0)} finalizadas</b> (já quitadas)${AP_MAN.n?` + <b>${int(AP_MAN.n)} manuais</b> confirmadas`:''}. As <b>${int(APICE.canceladas||0)} canceladas</b> ficam fora do vendido, do caixa e do ROAS (aparecem só no raio-x). Período: <b>${perLbl}</b>. O caixa segue as <b>datas reais da planilha</b>: a entrada no dia do sinal e cada parcela na data marcada. As <b>renovações (2º ciclo)</b> entram no caixa, mas não no ROAS, porque não vieram de um Cocktail. Dados de ${APICE.generatedAtBR||'—'}.`
+    : `Vendas do Ápice da planilha <b>VENDAS MASTERMIND</b> (${int(APICE.ativas||0)} ativas${APICE.inativas?`, ${int(APICE.inativas)} inativas fora`:''}), no período <b>${perLbl}</b>. Dados de ${APICE.generatedAtBR||'—'}.`;
+  const manEl=document.getElementById('apMan');
+  if(manEl){ manEl.hidden=!AP_MAN.n; manEl.innerHTML = AP_MAN.n ? `<div class="apm-ic">✅</div><div><div class="apm-t">${int(AP_MAN.n)} Ápices de ${money(AP_MAN.v)} confirmados · Cocktail ${D2(AP_MAN.d)}</div>
+    <div class="apm-s"><b>${money(AP_MAN.n*AP_MAN.v)}</b> em vendas lançadas à mão, que ainda não estão na planilha. Já contam no <b>vendido</b>, no <b>ROAS com Ápice</b> e no Cocktail de ${D2(AP_MAN.d)}. <span class="apm-pend">⏳ Entrada e parcelas: dados sendo preenchidos</span>${AP_MAN.naPlanilha?` · ${int(AP_MAN.naPlanilha)} já apareceram na planilha e saíram da lista manual`:''}</div></div>` : ''; }
   if(!AP_SALES.length){ hero.innerHTML='<div class="card"><div class="sub">Sem vendas do Ápice na planilha.</div></div>'; return; }
   const [m0,m1]=monthRange(0), [n0,n1]=monthRange(1);
   const per=apCash(r.a,r.b), sales=apSalesIn(r), mrr=apCash(m0,m1), nxt=apCash(n0,n1);
-  const vendP=sales.reduce((t,s)=>t+s.v,0), nD=sales.filter(s=>!s.d).length;
-  let rec=0, rest=0, active=0; for(const s of AP_SALES){ const st=apSaleState(s); if(!st) continue; rec+=st.rec; rest+=st.rest; if(st.active) active++; }
+  const vendP=sales.reduce((t,s)=>t+s.v,0), nD=sales.filter(s=>!apDay(s)).length;
+  let rec=0, rest=0, active=0, manRest=0; for(const s of AP_SALES){ const st=apSaleState(s); if(!st) continue; rec+=st.rec; rest+=st.rest; if(st.man) manRest+=st.rest; else if(st.active) active++; }
   hero.innerHTML=`
     <div class="aph-main">
       <div class="aph-tag">💰 Caixa do Ápice no período</div>
@@ -218,30 +232,77 @@ function renderApiceFin(){
     </div>
     <div class="aph-tiles">
       <div class="aph-t"><div class="aph-tk"><i class="aph-chip">período</i>Vendido</div><div class="aph-tv">${money(vendP)}</div><div class="aph-ts">${int(sales.length)} ${sales.length===1?'venda':'vendas'}${sales.length?` · ticket médio ${money(vendP/sales.length)}`:''}${nD?` · ${int(nD)} sem data`:''}</div></div>
-      <div class="aph-t"><div class="aph-tk"><i class="aph-chip">período</i>Entradas</div><div class="aph-tv">${money(per.s)}</div><div class="aph-ts">pagas no dia do coquetel</div></div>
-      <div class="aph-t"><div class="aph-tk"><i class="aph-chip">período</i>Parcelas</div><div class="aph-tv">${money(per.p)}</div><div class="aph-ts">${int(per.nP)} pagamentos no dia 1</div></div>
+      <div class="aph-t"><div class="aph-tk"><i class="aph-chip">período</i>Entradas</div><div class="aph-tv">${money(per.s)}</div><div class="aph-ts">pagas no dia do sinal</div></div>
+      <div class="aph-t"><div class="aph-tk"><i class="aph-chip">período</i>Parcelas</div><div class="aph-tv">${money(per.p)}</div><div class="aph-ts">${int(per.nP)} pagamentos, pelas datas da planilha</div></div>
       <div class="aph-t aph-g"><div class="aph-tk"><i class="aph-chip g">geral</i>Previsão · ${monthName(n0,true)}</div><div class="aph-tv">${money(nxt.t)}</div><div class="aph-ts">${int(nxt.nP)} parcelas já contratadas</div></div>
       <div class="aph-t aph-g"><div class="aph-tk"><i class="aph-chip g">geral</i>Já recebido</div><div class="aph-tv">${money(rec)}</div><div class="aph-ts">entradas + parcelas até hoje</div></div>
-      <div class="aph-t aph-g"><div class="aph-tk"><i class="aph-chip g">geral</i>A receber</div><div class="aph-tv">${money(rest)}</div><div class="aph-ts">${int(active)} contratos ainda pagando</div></div>
+      <div class="aph-t aph-g"><div class="aph-tk"><i class="aph-chip g">geral</i>A receber</div><div class="aph-tv">${money(rest)}</div><div class="aph-ts">${int(active)} contratos ainda pagando${manRest?` · inclui ${money(manRest)} das manuais (parcelas sendo preenchidas)`:''}</div></div>
     </div>`;
   renderApChart();
   // vendas por Cocktail (data do coquetel) — só as do período
   const g=new Map();
-  for(const s of sales){ const k=s.d||('~'+(s.t||'sem data')); let o=g.get(k); if(!o){ o={k,d:s.d,t:s.t,n:0,v:0,rec:0,rest:0,now:0,last:'',noDate:!s.d}; g.set(k,o); }
-    o.n++; o.v+=s.v; const st=apSaleState(s); if(st){ o.rec+=st.rec; o.rest+=st.rest; o.now+=st.now; if(st.last>o.last) o.last=st.last; } }
-  const rows=[...g.values()].sort((a,b)=>(a.noDate?1:0)-(b.noDate?1:0) || (b.d||'').localeCompare(a.d||''));
-  document.getElementById('apCohortNote').textContent = `Cada linha é um Cocktail em que houve venda do Ápice no período (${perLbl}): quanto foi vendido, quanto já entrou de caixa até hoje, quanto ainda vai entrar e quanto pinga por mês agora.`;
+  for(const s of sales){ const k=s.ren?'~ren':(s.d||('~'+(s.t||'sem data'))); let o=g.get(k); if(!o){ o={k,d:s.ren?'':s.d,t:s.t,ren:!!s.ren,n:0,man:0,v:0,rec:0,rest:0,now:0,last:'',noDate:!s.d&&!s.ren}; g.set(k,o); }
+    o.n++; if(s.man) o.man++; o.v+=s.v; const st=apSaleState(s); if(st){ o.rec+=st.rec; o.rest+=st.rest; o.now+=st.now; if(st.last>o.last) o.last=st.last; } }
+  const rows=[...g.values()].sort((a,b)=>((a.noDate||a.ren)?1:0)-((b.noDate||b.ren)?1:0) || (a.ren?1:0)-(b.ren?1:0) || (b.d||'').localeCompare(a.d||''));
+  document.getElementById('apCohortNote').textContent = `Cada linha é um Cocktail em que houve venda do Ápice no período (${perLbl}): quanto foi vendido, quanto já entrou de caixa até hoje (pelas datas da planilha), quanto ainda vai entrar e quanto pinga por mês agora. Renovações (2º ciclo) ficam numa linha própria.`;
   document.querySelector('#apCohort thead').innerHTML= rows.length ? '<tr><th class="pf-name">Cocktail (venda)</th><th>Vendas</th><th>Vendido</th><th>Já entrou</th><th>A receber</th><th>Parcela/mês agora</th><th>Última parcela</th></tr>' : '';
   document.querySelector('#apCohort tbody').innerHTML= rows.length ? rows.map(o=>{
-    const pr=o.v>0?Math.min(100,o.rec/o.v*100):0;
-    return `<tr><td class="pf-name">${o.noDate?`<span class="ap-nodate">sem data</span> <span class="sub">${esc(o.t)}</span>`:`🍸 ${o.d.split('-').reverse().join('/')}`}</td>
+    const pr=o.v>0?Math.min(100,o.rec/o.v*100):0, onlyMan=o.man===o.n;
+    const lbl = o.ren ? `🔁 Renovações <span class="sub">2º ciclo · sem Cocktail, fora do ROAS</span>`
+      : o.noDate ? `<span class="ap-nodate">sem data</span> <span class="sub">${esc(o.t)}</span>`
+      : `🍸 ${o.d.split('-').reverse().join('/')}${o.man?` <span class="ap-mbadge" title="Vendas confirmadas, lançadas à mão; entrada e parcelas sendo preenchidas na planilha">+${int(o.man)} manuais ⏳</span>`:''}`;
+    return `<tr${o.man?' class="ap-manrow"':''}><td class="pf-name">${lbl}</td>
       <td data-l="Vendas">${int(o.n)}</td><td data-l="Vendido">${money(o.v)}</td>
-      <td data-l="Já entrou">${o.noDate?'<span class="sub">—</span>':`<div class="pshare"><span class="pshare-bar"><i style="width:${pr.toFixed(1)}%;background:#c58b14"></i></span><b>${money(o.rec)}</b></div>`}</td>
-      <td data-l="A receber">${o.noDate?'<span class="sub">—</span>':money(o.rest)}</td>
+      <td data-l="Já entrou">${o.noDate&&!o.rec?'<span class="sub">—</span>':onlyMan?'<span class="sub">dados sendo preenchidos</span>':`<div class="pshare"><span class="pshare-bar"><i style="width:${pr.toFixed(1)}%;background:#c58b14"></i></span><b>${money(o.rec)}</b></div>`}</td>
+      <td data-l="A receber">${o.noDate&&!o.rest?'<span class="sub">—</span>':money(o.rest)}${o.man?`<div class="sub" style="font-size:10.5px">${money(o.man*AP_MAN.v)} das manuais</div>`:''}</td>
       <td data-l="Parcela/mês agora">${o.now>0?`<b class="ap-now">${money(o.now)}</b>`:'<span class="sub">—</span>'}</td>
       <td data-l="Última parcela">${o.last?monthName(o.last,true):'<span class="sub">—</span>'}</td></tr>`;
   }).join('') : '<tr><td class="sub" style="text-align:left">Nenhuma venda do Ápice no período selecionado.</td></tr>';
+  renderApMix(r, sales, perLbl);
   renderApIssues();
+}
+// raio-x das vendas do período: situação (com cancelamento), quem vendeu, como pagam e em quantas vezes
+const apPlat = t => { const x=String(t||'').toUpperCase().replace(/ASSAS|ASASS/g,'ASAAS').replace(/\s+/g,' ').trim();
+  if(!x||x==='-') return 'Não informado';
+  const has=k=>x.includes(k), parts=[has('ASAAS')&&'ASAAS', has('BOLETO')&&'Boleto Santander', (has('CC')||has('CART'))&&'Cartão', has('PIX')&&'Pix', has('TMB')&&'TMB', has('KIWIFY')&&'Kiwify', has('HOTMART')&&'Hotmart', has('ITAU')&&'Itaú'].filter(Boolean);
+  return parts.length ? parts.join(' + ') : x; };
+function renderApMix(r, sales, perLbl){
+  const el=document.getElementById('apMix'); if(!el) return;
+  const canc=apCancIn(r), real=sales.filter(s=>!s.man), man=sales.length-real.length;
+  if(!sales.length && !canc.length){ el.innerHTML='<div class="chart-title">🧾 Raio-x das vendas do Ápice</div><div class="sub">Nada no período.</div>'; return; }
+  const sum=(a,f)=>a.reduce((t,x)=>t+f(x),0);
+  const A=real.filter(s=>s.st!=='F'), F=real.filter(s=>s.st==='F'), tot=sales.length+canc.length;
+  const vCanc=sum(canc,x=>x.v);
+  const sit=[
+    {l:'🟢 Ativas', n:A.length, v:sum(A,x=>x.v), c:'#1f9d55'},
+    {l:'🏁 Finalizadas (quitadas)', n:F.length, v:sum(F,x=>x.v), c:'#2f7fd1'},
+    ...(man?[{l:'✅ Manuais (dados sendo preenchidos)', n:man, v:man*AP_MAN.v, c:'#c58b14'}]:[]),
+    {l:'🔴 Canceladas (fora do vendido)', n:canc.length, v:vCanc, c:'#d64545'}];
+  const bar=(n,c)=>`<span class="pshare-bar"><i style="width:${(tot?n/tot*100:0).toFixed(1)}%;background:${c}"></i></span>`;
+  const sitH=sit.map(o=>`<tr><td class="pf-name">${o.l}</td><td><div class="pshare">${bar(o.n,o.c)}<b>${int(o.n)}</b></div></td><td>${money(o.v)}</td></tr>`).join('');
+  // vendedora: vendas reais (sem as manuais) + canceladas dela
+  const bySel=new Map(), key=x=>x.sel||'Sem vendedora';
+  for(const s of real){ const o=bySel.get(key(s))||{n:0,v:0,c:0,ent:0}; o.n++; o.v+=s.v; o.ent+=s.s; bySel.set(key(s),o); }
+  for(const s of canc){ const o=bySel.get(key(s))||{n:0,v:0,c:0,ent:0}; o.c++; bySel.set(key(s),o); }
+  const selH=[...bySel.entries()].sort((a,b)=>b[1].v-a[1].v).map(([k,o])=>`<tr><td class="pf-name">${esc(k)}</td><td>${int(o.n)}</td><td>${money(o.v)}</td><td>${o.n?money(o.v/o.n):'—'}</td><td>${o.n+o.c?`<span style="color:${o.c?'#d64545':'inherit'}">${pct(o.c/(o.n+o.c)*100)}</span>`:'—'}</td></tr>`).join('');
+  // como pagam (plataforma das parcelas) + em quantas vezes
+  const byPf=new Map(); for(const s of real){ const k=s.n<=1?`À vista · ${apPlat(s.n===1?(s.pp||s.pf):s.pf)}`:apPlat(s.pp); const o=byPf.get(k)||{n:0,v:0}; o.n++; o.v+=s.v; byPf.set(k,o); }
+  const pfH=[...byPf.entries()].sort((a,b)=>b[1].n-a[1].n).map(([k,o])=>`<tr><td class="pf-name">${esc(k)}</td><td>${int(o.n)}</td><td>${money(o.v)}</td></tr>`).join('');
+  const nB=[['À vista / 1x',s=>s.n<=1],['2 a 9x',s=>s.n>=2&&s.n<=9],['10 a 11x',s=>s.n>=10&&s.n<=11],['12x',s=>s.n===12],['13x ou mais',s=>s.n>=13]].map(([l,f])=>({l,n:real.filter(f).length})).filter(o=>o.n);
+  const entPct=sum(real,x=>x.v)?sum(real,x=>x.s)/sum(real,x=>x.v)*100:0, tk=sales.length?sum(sales,x=>x.v)/sales.length:0;
+  el.innerHTML=`<div class="chart-title">🧾 Raio-x das vendas do Ápice</div>
+    <div class="micro-note">Período: <b>${perLbl}</b>. Situação, vendedora e forma de pagamento vêm direto da planilha. <b>Cancelamento</b> = canceladas ÷ (vendas + canceladas) do período.</div>
+    <div class="apx-kpis">
+      <div><span>Ticket médio</span><b>${money(tk)}</b></div>
+      <div><span>Entrada média</span><b>${pct(entPct)}</b><i>do valor</i></div>
+      <div><span>Cancelamento</span><b style="color:${canc.length?'#d64545':'inherit'}">${pct(tot?canc.length/tot*100:0)}</b><i>${int(canc.length)} de ${int(tot)}</i></div>
+      <div><span>Parcelamento</span><b>${nB.map(o=>`${o.l} <em>${int(o.n)}</em>`).join(' · ')||'—'}</b></div>
+    </div>
+    <div class="apx-grid">
+      <div class="table-scroll"><table class="ap-table apx-t"><thead><tr><th class="pf-name">Situação</th><th>Vendas</th><th>Valor</th></tr></thead><tbody>${sitH}</tbody></table></div>
+      <div class="table-scroll"><table class="ap-table apx-t"><thead><tr><th class="pf-name">Vendedora</th><th>Vendas</th><th>Vendido</th><th>Ticket</th><th>Cancel.</th></tr></thead><tbody>${selH||'<tr><td class="sub">—</td></tr>'}</tbody></table></div>
+      <div class="table-scroll"><table class="ap-table apx-t"><thead><tr><th class="pf-name">Como pagam as parcelas</th><th>Vendas</th><th>Valor</th></tr></thead><tbody>${pfH||'<tr><td class="sub">—</td></tr>'}</tbody></table></div>
+    </div>`;
 }
 // gráfico de barras empilhadas (parcelas + entradas) por mês; meses futuros = previsão. Desenhado na largura real.
 function renderApChart(){
@@ -275,7 +336,7 @@ function renderApChart(){
   });
   el.innerHTML=`<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Caixa do Ápice por mês">${grid}${bars}${xl}${hz}</svg>`;
   attachTip('apChart', d=>`<div class="tt-d">${monthName(d.k)}${+d.f?' · <span style="color:#c58b14">previsão</span>':''}</div>
-    <div class="tt-r"><span class="tdot" style="background:#e0ad3c"></span>Parcelas (dia 1)<b>${money(+d.p)}</b></div>
+    <div class="tt-r"><span class="tdot" style="background:#e0ad3c"></span>Parcelas<b>${money(+d.p)}</b></div>
     <div class="tt-r"><span class="sub">${int(+d.np)} mulheres pagando</span></div>
     <div class="tt-r"><span class="tdot" style="background:#8a5a00"></span>Entradas<b>${money(+d.s)}</b></div>
     <div class="tt-r"><span class="sub">${int(+d.ns)} vendas no mês</span></div>
@@ -286,13 +347,17 @@ function renderApIssues(){
   const el=document.getElementById('apIssues'); if(!el) return;
   const msgs=arr(APICE.issues).map(i=>{ const L=`<b>Linha ${i.l}</b>`;
     switch(i.k){
-      case 'nodate': return `${L}: a data do coquetel está como “${esc(i.x)}”. A venda conta no total vendido, mas fica fora do caixa mês a mês e do ROAS por período (sem data não dá pra saber quando a entrada e as parcelas caem).`;
-      case 'vparctxt': return `${L}: “Valor Parcela” tem uma observação (“${esc(i.x)}”). Usei (Valor − Sinal) ÷ Qntd = <b>${money(i.b)}</b>/mês.`;
-      case 'vparc': return `${L}: “Valor Parcela” (${money(i.a)}) não fecha com (Valor − Sinal) ÷ Qntd (<b>${money(i.b)}</b>). Usei ${money(i.b)}, que bate com o VALOR total.`;
+      case 'nodate': return `${L}: a data do coquetel está como “${esc(i.x)}”. A venda conta no vendido e no caixa (pelas datas do sinal e das parcelas), mas fica fora do ROAS por Cocktail.`;
+      case 'vparctxt': return `${L}: “Valor Parc” tem uma observação (“${esc(i.x)}”). Usei (Valor − Sinal) ÷ parcelas = <b>${money(i.b)}</b> por parcela, que fecha com o VALOR.`;
+      case 'vparc': return `${L}: “Valor Parc” (${money(i.a)}) não fecha com (Valor − Sinal) ÷ Qtde Parc (<b>${money(i.b)}</b>). Usei ${money(i.b)}, que bate com o VALOR total.`;
+      case 'parcextra': return `${L}: tem <b>${int(i.a)} datas</b> preenchidas para <b>${int(i.b)} parcelas</b> (prorrogadas/remarcadas). Usei as ${int(i.b)} primeiras datas; o total continua fechando com o VALOR.`;
+      case 'parcgen': return `${L}: faltam ${int(i.a)} data(s) de parcela. Completei mês a mês pelo dia de vencimento (${money(i.b)} cada).`;
+      case 'nodates': return `${L}: sem nenhuma data (sinal ou parcelas) — os ${money(i.b)} restantes ficaram fora do caixa.`;
+      case 'nosit': return `${L}: tem VALOR mas a SITUAÇÃO está vazia (“${esc(i.x)}”) — linha ignorada até ser preenchida.`;
       case 'novalor': return `${L}: VALOR vazio ou inválido (“${esc(i.x)}”) — venda fora do financeiro.`;
       case 'sinaltxt': return `${L}: SINAL inválido (“${esc(i.x)}”) — considerei R$ 0 de entrada.`;
       case 'sinalmaior': return `${L}: SINAL (${money(i.a)}) maior que o VALOR (${money(i.b)}) — considerei tudo como entrada.`;
-      case 'noqtd': return `${L}: falta a “Qntd Parcela” (“${esc(i.x)}”) — os ${money(i.b)} restantes ficaram fora do caixa.`;
+      case 'noqtd': return `${L}: falta a “Qtde Parc” (“${esc(i.x)}”) — os ${money(i.b)} restantes ficaram fora do caixa.`;
       default: return `${L}: ${esc(i.k)}`; } });
   el.hidden=!msgs.length;
   el.innerHTML = msgs.length ? `<div class="chart-title">🔎 Pontos pra conferir na planilha do Ápice</div>

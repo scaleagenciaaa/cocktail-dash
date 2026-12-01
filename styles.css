@@ -804,3 +804,23 @@ ul.quotes li{font-size:13px;color:#33414f;font-style:italic;line-height:1.4}
 .ag-lg i{width:10px;height:10px;border-radius:3px;display:inline-block}
 .ag-chart svg{max-width:100%;height:auto}
 @media (max-width:600px){ .agf-row{grid-template-columns:100px 1fr 74px} .ag-hero-t{font-size:17px} .ag-kpi-v{font-size:20px} }
+/* Ápice: vendas manuais confirmadas + raio-x (01/12/2026) */
+.ap-man{display:flex;gap:12px;align-items:flex-start;margin:0 0 14px;padding:14px 16px;border-radius:14px;background:linear-gradient(135deg,#fff7e3,#fdf0cf);border:1px solid #efd28c;box-shadow:0 6px 18px -12px rgba(138,90,0,.45)}
+.ap-man[hidden]{display:none}
+.apm-ic{font-size:24px;line-height:1}
+.apm-t{font-size:15.5px;font-weight:800;color:#6b4500}
+.apm-s{font-size:12.5px;color:#5a4a2a;margin-top:3px;line-height:1.5}
+.apm-pend{display:inline-block;margin-left:2px;padding:1px 8px;border-radius:999px;background:#fff;border:1px dashed #c58b14;color:#8a5a00;font-weight:700;font-size:11.5px}
+.ap-mbadge{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;background:#fff3d6;border:1px dashed #c58b14;color:#8a5a00;font-size:10.5px;font-weight:800;vertical-align:1px}
+.ap-manrow td{background:#fffbf1}
+.apx-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0}
+.apx-kpis>div{background:#f7f9fb;border:1px solid #e6ebf0;border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.apx-kpis span{font-size:11px;font-weight:700;color:#7b8794;text-transform:uppercase;letter-spacing:.3px}
+.apx-kpis b{font-size:18px;font-weight:800;color:var(--navy);line-height:1.25;overflow-wrap:anywhere}
+.apx-kpis>div:last-child b{font-size:12.5px;font-weight:700;color:#41505e}
+.apx-kpis em{font-style:normal;font-weight:800;color:var(--navy)}
+.apx-kpis i{font-style:normal;font-size:11px;color:#7b8794}
+.apx-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px}
+.apx-t{font-size:12.5px}
+.apx-t .pshare{min-width:0;gap:6px} .apx-t .pshare-bar{width:44px;flex:0 0 44px} .apx-t td,.apx-t th{white-space:nowrap}
+@media (max-width:900px){ .apx-grid{grid-template-columns:1fr} .apx-kpis{grid-template-columns:repeat(2,minmax(0,1fr))} }

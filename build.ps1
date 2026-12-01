@@ -644,30 +644,44 @@ $estudo=[pscustomobject]@{
 }
 
 # ===================================================================
-#  APICE — planilha de VENDAS do Apice ("VENDAS MASTERMIND", out/2026). Fonte UNICA de tudo do Apice:
-#  participantes (perfil, Ascensao, "Viraram Apice") + financeiro (ROAS com Apice, caixa, receita recorrente).
-#  Colunas achadas por NOME: NOME, EMAIL, SITUACAO (Ativa/Inativa -> Inativa fica FORA de tudo, pedido do
-#  cliente), DATA COQUETEL (= dia da venda; a ENTRADA/SINAL e paga nesse dia), VALOR (ticket total), SINAL,
-#  Qntd Parcela (NAO inclui a entrada). Parcela = (VALOR - SINAL) / Qntd, paga todo dia 1 a partir do MES
-#  SEGUINTE a venda (regra do cliente, 21/10/2026). A coluna "Valor Parcela" so e conferida (vira aviso).
-#  ⚠️ Le o EXPORT CSV, NAO o gviz: o gviz APAGA texto em coluna de data/numero (ex.: "nao comprou cocktail
-#  (indicacao)" na data; observacoes de pagamento na "Valor Parcela"). 1a linha = titulo; cabecalho = a
-#  linha com EMAIL + SITUACAO. A planilha antiga (19Ee8..., linhas amarelas) foi aposentada.
+#  APICE - planilha "Vendas Mastermind", aba "Vendas Geral" (desde 01/12/2026; antes era a "VENDAS MASTERMIND"
+#  1bclG...). Fonte UNICA de tudo do Apice: participantes (perfil, Ascensao, "Viraram Apice") + financeiro.
+#  Colunas achadas por NOME (2 "Plataforma" e 2 "DATA": a 1a de cada e a da ENTRADA/SINAL, a 2a e a do resto):
+#   SITUACAO  Ativa | Finalizadas (quitou, CONTA como venda) | Cancelada (FORA de vendido/caixa/ROAS, so no raio-x)
+#   DATA COQUETEL = de qual Cocktail veio (vazio no 2o ciclo = RENOVACAO; texto = indicacao)
+#   DATA DE ENTRADA / TERMINO, VALOR (ticket), CICLO, Vendedora, Plataforma (entrada), SINAL + DATA (dia do sinal),
+#   Plataforma (parcelas), Valor Restante + DATA (quitacao a vista), Valor Parc, Qtde Parc, Vencto,
+#   1a..24a Parc = DATA REAL de cada parcela (texto depois da data = observacao, ignorada; 30/02 vira 28/02).
+#  Caixa: entrada no dia do SINAL; parcelas nas datas da planilha. Total SEMPRE fecha: sinal + n x parcela = VALOR.
+#  Planilha PRIVADA: export direto falha -> backend Code.gs ?a=apice (nome/e-mail viram codigo, telefone e
+#  n de NF nem saem do Google) -> aqui o codigo vira e-mail/nome real pelas nossas bases.
+#  + VENDAS MANUAIS confirmadas que ainda nao estao na planilha ($AP_MANUAL): entram em vendido/ROAS pela data do
+#  Cocktail; entrada/parcelas "dados sendo preenchidos". Somem sozinhas quando a planilha ganhar as linhas delas.
 # ===================================================================
-$apList=@(); $apSales=@(); $apIssues=@(); $apInativas=0; $apAtivas=0
+$apList=@(); $apSales=@(); $apCanc=@(); $apIssues=@(); $apInativas=0; $apAtivas=0; $apFinal=0; $apAtivaN=0; $apRen=0
+# 30/11/2026: 4 Apices de R$ 150 mil fechados no Cocktail 30/11, lancados a mao (ainda nao estao na planilha)
+$AP_MANUAL=[pscustomobject]@{ d='2026-11-30'; n=4; v=150000.0; desde='2026-11-29' }
 function MoneyA($s){ $c=((Norm $s) -replace '[R$\s]',''); if($c -match '^\d{1,3}(\.\d{3})+(,\d+)?$' -or $c -match '^\d+(,\d+)?$'){ return [double]($c -replace '\.','' -replace ',','.') }; return $null }
 function ApIssue($l,$k,$x,$a,$b){ $script:apIssues += [pscustomobject]@{l=$l;k=$k;x=[string]$x;a=[math]::Round([double]$a,2);b=[math]::Round([double]$b,2)} }   # mesmo formato em todos (JSON 5.1)
+function ApDate($t){ $t=Norm $t; if($t -notmatch '^(\d{1,2})/(\d{1,2})/(\d{4})'){ return '' }
+  $dd=[int]$Matches[1]; $mm=[int]$Matches[2]; $yy=[int]$Matches[3]; if($mm -lt 1 -or $mm -gt 12 -or $yy -lt 2020 -or $yy -gt 2035 -or $dd -lt 1){ return '' }
+  $dd=[Math]::Min($dd,[DateTime]::DaysInMonth($yy,$mm)); return ('{0}-{1:d2}-{2:d2}' -f $yy,$mm,$dd) }
+function ApAddM($iso,$k,$day){ $x=[datetime]::ParseExact($iso,'yyyy-MM-dd',$null); $y=$x.AddMonths($k); $dd=$(if($day -gt 0){$day}else{$x.Day})
+  $dd=[Math]::Min($dd,[DateTime]::DaysInMonth($y.Year,$y.Month)); return ('{0}-{1:d2}-{2:d2}' -f $y.Year,$y.Month,$dd) }
+function ApFirst($n){ $w=((Norm $n) -split '\s+')[0]; if($w -eq ''){ return '' }; return $w }
 if($Mode -eq 'all' -or $Mode -eq 'apice' -or $Mode -eq 'ascensao' -or $Mode -eq 'estudo' -or $Mode -eq 'perfil'){
-  $APICE_ID='1bclGSGY51UvnFwY2zrRgwwrEXJL2Dgu8sb6OStGWNUE'; $APICE_GID='1900437058'
+  $APICE_ID='1ZmCqIh9qTKhRUVWNDPC97m2Sztml_ObufPYn-29BWdU'; $APICE_GID='1372433191'
   $aCsv=Join-Path $dataDir 'apice.csv'
-  # 24/11/2026: a planilha ficou PRIVADA (401) e derrubava o build inteiro. Agora: 1) export direto (se voltar a ser publica);
-  # 2) senao o backend (qual-backend/Code.gs ?a=apice, roda como agenciaup13) devolve as mesmas colunas, mas com nome/e-mail
-  # trocados por CODIGO (sem dado pessoal na internet) -> aqui o codigo vira o e-mail/nome real pelas nossas bases (leads,
-  # kiwify, forms, controle de vendas). 3) se os dois falharem: Apice fica com o arquivo anterior e o RESTO da dash segue.
   $apHashed=$false; $apFail=$false
-  try{ (New-Object System.Net.WebClient).DownloadFile("https://docs.google.com/spreadsheets/d/$APICE_ID/export?format=csv&gid=$APICE_GID",$aCsv) }
+  try{ (New-Object System.Net.WebClient).DownloadFile("https://docs.google.com/spreadsheets/d/$APICE_ID/export?format=csv&gid=$APICE_GID",$aCsv)
+    $hd=[IO.File]::ReadAllText($aCsv); if($hd.Length -lt 200 -or $hd -match '<html'){ throw 'export sem acesso' } }
   catch{
-    try{ $aj=Invoke-RestMethod -Uri "$QUAL_API_URL`?a=apice" -TimeoutSec 180; if(-not $aj.ok){ throw ([string]$aj.err) }
+    try{ $aj=$null; $aErr=''
+      for($t=1;$t -le 3 -and $null -eq $aj;$t++){   # 3 tentativas (o Apps Script as vezes devolve 500 numa chamada isolada)
+        try{ $wcA=New-Object System.Net.WebClient; $wcA.Encoding=[Text.Encoding]::UTF8   # UTF-8 explicito: o IRM do PS5.1 trocava "nao" acentuado por mojibake
+          $x=$wcA.DownloadString("$QUAL_API_URL`?a=apice") | ConvertFrom-Json; if(-not $x.ok){ throw ([string]$x.err) }; $aj=$x }
+        catch{ $aErr=$_.Exception.Message; Write-Host "APICE: backend tentativa $t falhou ($aErr)"; if($t -lt 3){ Start-Sleep -Seconds 8 } } }
+      if($null -eq $aj){ throw $aErr }
       $sbA=New-Object Text.StringBuilder; foreach($ar in @($aj.rows)){ [void]$sbA.AppendLine((@($ar) | ForEach-Object { '"'+(([string]$_) -replace '"','""')+'"' }) -join ',') }
       [IO.File]::WriteAllText($aCsv,$sbA.ToString(),(New-Object Text.UTF8Encoding($false))); $apHashed=$true; Write-Host "APICE: planilha privada -> lida pelo backend (codigos, sem dado pessoal)" }
     catch{ $apFail=$true; Write-Host "::warning::APICE: planilha privada e backend falhou ($($_.Exception.Message)) -> Apice/Ascensao mantem o arquivo anterior" } }
@@ -682,38 +696,79 @@ if($Mode -eq 'all' -or $Mode -eq 'apice' -or $Mode -eq 'ascensao' -or $Mode -eq 
     try{ foreach($e in $manEvByEmail.Keys){ AddHE $e; AddHN ([string]$manEvByEmail[$e].nome) } }catch{} }
   $aRows=@(); if(-not $apFail){ $aRows=@(Read-Csv $aCsv) }
   $aHi=-1; for($i=0;$i -lt [Math]::Min(8,$aRows.Count);$i++){ $jn=Deaccent (($aRows[$i]) -join '|'); if($jn -match 'email' -and $jn -match 'situa'){ $aHi=$i; break } }
-  if($aHi -lt 0){ Write-Host 'APICE: !!! cabecalho (EMAIL + SITUACAO) NAO encontrado na planilha -> Apice vazio neste build' }
+  if($aHi -lt 0){ if(-not $apFail){ $apFail=$true; Write-Host '::warning::APICE: cabecalho (EMAIL + SITUACAO) NAO encontrado -> Apice mantem o arquivo anterior' } }
   else{
-    $ah=$aRows[$aHi]
-    function AH($pat){ for($k=0;$k -lt $script:ah.Count;$k++){ $h=((Deaccent (Norm $script:ah[$k])) -replace '\s+',' ').Trim(); if($h -like $pat){ return $k } }; return -1 }
+    $ah=@($aRows[$aHi] | ForEach-Object { ((Deaccent (Norm $_)) -replace '\s+',' ').Trim() })
+    function AHr($rx,$nth){ $c=0; for($k=0;$k -lt $script:ah.Count;$k++){ if($script:ah[$k] -match $rx){ if($c -eq $nth){ return $k }; $c++ } }; return -1 }
     function ACell($r,$c){ if($c -lt 0 -or $c -ge $r.Count){ return '' }; return (Norm $r[$c]) }
-    $A_NOME=AH '*nome*'; $A_EMAIL=AH '*email*'; $A_SIT=AH '*situa*'; $A_DATA=AH '*coquetel*'; if($A_DATA -lt 0){ $A_DATA=AH 'data*' }
-    $A_VALOR=AH 'valor'; $A_SINAL=AH '*sinal*'; if($A_SINAL -lt 0){ $A_SINAL=AH '*entrada*' }
-    $A_QTD=AH '*qntd*'; if($A_QTD -lt 0){ $A_QTD=AH '*qtd*' }; if($A_QTD -lt 0){ $A_QTD=AH '*quantidade*' }
-    $A_VPARC=AH 'valor parcela*'
-    for($i=$aHi+1;$i -lt $aRows.Count;$i++){ $r=$aRows[$i]; $ln=$i+1   # numero da linha NA PLANILHA (1 = titulo)
-      $em=(ACell $r $A_EMAIL).ToLower(); $nm=ACell $r $A_NOME
-      if($em -eq '' -and $nm -eq ''){ continue }                                   # linha vazia
-      $keyH=$null; if($apHashed){ $em=$(if($hE.ContainsKey($em)){$hE[$em]}else{''}); $keyH=$(if($hN.ContainsKey($nm)){$hN[$nm]}else{''}) }   # codigo -> real (ou vazio se nao esta nas bases)
-      if((Deaccent (ACell $r $A_SIT)) -match 'inativ'){ $apInativas++; continue }  # Inativa = desconsiderar
-      $apAtivas++
-      $vTxt=ACell $r $A_VALOR; $v=MoneyA $vTxt; $sTxt=ACell $r $A_SINAL; $s=MoneyA $sTxt
-      $qTxt=ACell $r $A_QTD; $q=0; if($qTxt -match '^\d+$'){ $q=[int]$qTxt }
-      $dTxt=ACell $r $A_DATA; $dt=''; if($dTxt -match '^(\d{1,2})/(\d{1,2})/(\d{4})'){ $dt=('{0}-{1:d2}-{2:d2}' -f $Matches[3],[int]$Matches[2],[int]$Matches[1]) }
+    $A_NOME=AHr '^nome' 0; $A_EMAIL=AHr 'e-?mail' 0; $A_SIT=AHr '^situa' 0; $A_COQ=AHr 'coquetel' 0
+    $A_ENT=AHr '^data de entrada' 0; $A_TERM=AHr '^data de termino' 0; $A_VALOR=AHr '^valor$' 0; $A_CICLO=AHr '^ciclo' 0
+    $A_VEND=AHr '^vendedor' 0; $A_PF1=AHr '^plataforma' 0; $A_PF2=AHr '^plataforma' 1
+    $A_SINAL=AHr '^sinal' 0; if($A_SINAL -lt 0){ $A_SINAL=AHr '^entrada$' 0 }
+    $A_DSIN=AHr '^data$' 0; $A_REST=AHr '^valor restante' 0; $A_DQUIT=AHr '^data$' 1
+    $A_VPARC=AHr '^valor parc' 0; $A_QTD=AHr '^(qtde|qntd|qtd|quantidade) ?(de )?parc' 0; $A_VENC=AHr '^venc' 0
+    $A_PARC=@(); for($k=0;$k -lt $ah.Count;$k++){ if($ah[$k] -match '^\d{1,2}\D{0,2} ?parc'){ $A_PARC+=$k } }
+    Write-Host ("APICE: colunas nome={0} email={1} sit={2} coq={3} ent={4} valor={5} ciclo={6} vend={7} pf={8}/{9} sinal={10} dSinal={11} resto={12} dQuit={13} vParc={14} qtd={15} venc={16} parcelas={17}" -f $A_NOME,$A_EMAIL,$A_SIT,$A_COQ,$A_ENT,$A_VALOR,$A_CICLO,$A_VEND,$A_PF1,$A_PF2,$A_SINAL,$A_DSIN,$A_REST,$A_DQUIT,$A_VPARC,$A_QTD,$A_VENC,$A_PARC.Count)
+    if($A_SIT -lt 0 -or $A_VALOR -lt 0){ $apFail=$true; Write-Host '::warning::APICE: faltou SITUACAO ou VALOR -> Apice mantem o arquivo anterior' }
+    for($i=$aHi+1;$i -lt $aRows.Count -and -not $apFail;$i++){ $r=$aRows[$i]; $ln=$i+1   # numero da linha NA PLANILHA
+      $em=(ACell $r $A_EMAIL).ToLower(); $nm=ACell $r $A_NOME; $sitT=Deaccent (ACell $r $A_SIT); $vTxt=ACell $r $A_VALOR
+      if($em -eq '' -and $nm -eq ''){ continue }                                   # linha vazia / linha de TOTAL
+      if($sitT -match 'cancel|inativ'){ $sit='C' } elseif($sitT -match 'finaliz|quitad|conclu'){ $sit='F' } elseif($sitT -match 'ativ'){ $sit='A' }
+      else{ if($vTxt -ne ''){ ApIssue $ln 'nosit' (ACell $r $A_SIT) 0 0 }; continue }   # nome sem situacao/valor = linha ainda sendo preenchida
+      $keyH=$null; if($apHashed){ $em=$(if($hE.ContainsKey($em)){$hE[$em]}else{''}); $keyH=$(if($hN.ContainsKey($nm)){$hN[$nm]}else{''}) }
+      $v=MoneyA $vTxt; $sTxt=ACell $r $A_SINAL; $s=MoneyA $sTxt
+      $cy=1; if((Deaccent (ACell $r $A_CICLO)) -match '2'){ $cy=2 }
+      $coqT=ACell $r $A_COQ; $d=ApDate $coqT; $t=$(if($d -eq '' -and $coqT -ne ''){$coqT}else{''})
+      $e=ApDate (ACell $r $A_ENT); $fT=ApDate (ACell $r $A_TERM)
+      $ren=$(if($d -eq '' -and $t -eq '' -and $cy -eq 2){1}else{0}); if($ren){ $apRen++ }
+      $sd=ApDate (ACell $r $A_DSIN); if($sd -eq ''){ $sd=$(if($e -ne ''){$e}else{$d}) }
+      $sel=ApFirst (ACell $r $A_VEND); $pf1=ACell $r $A_PF1; $pf2=ACell $r $A_PF2
+      $venT=ACell $r $A_VENC; $ve=0; if($venT -match '(\d{1,2})'){ $ve=[int]$Matches[1] }
+      if($sit -eq 'C'){ $apInativas++
+        $apCanc+=[pscustomobject]@{d=$d;e=$e;v=$(if($null -ne $v){[math]::Round($v,2)}else{0});sel=$sel;cy=$cy;ren=$ren}; continue }
+      if($sit -eq 'F'){ $apFinal++ } else { $apAtivaN++ }; $apAtivas++
       $key=$(if($null -ne $keyH){$keyH}else{NameKey $nm})
-      if($em -match '@' -or $key -match ' '){ $apList+=[pscustomobject]@{email=$(if($em -match '@'){$em}else{''});key=$key;valor=$(if($null -ne $v){$v}else{0.0});d=$dt} }   # d = data da venda (filtro de periodo da aba Apice)
+      $dL=$(if($d -ne ''){$d}else{$e})   # data da pessoa no perfil/periodo (renovacao = dia da entrada)
+      if($em -match '@' -or $key -match ' '){ $apList+=[pscustomobject]@{email=$(if($em -match '@'){$em}else{''});key=$key;valor=$(if($null -ne $v){$v}else{0.0});d=$dL} }
       if($null -eq $v){ ApIssue $ln 'novalor' $vTxt 0 0; continue }               # sem VALOR: fora do financeiro
-      if($null -eq $s){ if($sTxt -ne ''){ ApIssue $ln 'sinaltxt' $sTxt 0 0 }; $s=0.0 }
+      if($null -eq $s){ if($sTxt -ne '' -and $sTxt -ne '-'){ ApIssue $ln 'sinaltxt' $sTxt 0 0 }; $s=0.0 }
       if($s -gt $v){ ApIssue $ln 'sinalmaior' '' $s $v; $s=$v }
-      $rest=$v-$s; $p=0.0; $n=0
-      if($rest -gt 0.5){ if($q -gt 0){ $p=$rest/$q; $n=$q } else { ApIssue $ln 'noqtd' $qTxt 0 $rest } }
-      $vpTxt=ACell $r $A_VPARC
-      if($vpTxt -ne '' -and $n -gt 0){ $vp=MoneyA $vpTxt
-        if($null -eq $vp){ ApIssue $ln 'vparctxt' $vpTxt 0 $p } elseif([math]::Abs($vp-$p) -gt 1){ ApIssue $ln 'vparc' '' $vp $p } }
-      if($dt -eq ''){ ApIssue $ln 'nodate' $dTxt 0 0 }
-      $apSales+=[pscustomobject]@{d=$dt;t=$(if($dt -eq ''){$dTxt}else{''});v=[math]::Round($v,2);s=[math]::Round($s,2);n=$n;p=[math]::Round($p,2)} }
+      $rest=$v-$s; $p=0.0; $n=0; $pd=New-Object System.Collections.Generic.List[string]
+      $qTxt=ACell $r $A_QTD; $q=0; if($qTxt -match '^\d+$'){ $q=[int]$qTxt }
+      $vpTxt=ACell $r $A_VPARC; $vp=MoneyA $vpTxt
+      $vpN=$vp; if($null -eq $vpN -and $vpTxt -match '(\d{1,3}(\.\d{3})*,\d{2})'){ $vpN=MoneyA $Matches[1] }   # "5.000,00 dia 13/ 5.000,00 dia 22" -> 5000 (so p/ conferir n x parcela)
+      $cd=New-Object System.Collections.Generic.List[string]; foreach($k in $A_PARC){ $x=ApDate (ACell $r $k); if($x -ne ''){ $cd.Add($x) } }
+      if($rest -gt 0.5){
+        if($q -gt 0){ $n=$q; $p=$rest/$q
+          if($null -ne $vp -and [math]::Abs($vp-$p) -gt 1){
+            if($cd.Count -gt 0 -and [math]::Abs($cd.Count*$vp-$rest) -le 1){ $n=$cd.Count; $p=$rest/$n }   # ex.: 2 boletos por mes (24 x 5 mil)
+            else{ ApIssue $ln 'vparc' '' $vp $p } }
+          elseif($null -eq $vp -and $vpTxt -ne '' -and $vpTxt -ne '-'){
+            if($null -ne $vpN -and $cd.Count -gt $q -and [math]::Abs($cd.Count*$vpN-$rest) -le 1){ $n=$cd.Count; $p=$rest/$n }   # 2 parcelas por mes
+            ApIssue $ln 'vparctxt' $vpTxt 0 $p } }
+        elseif($null -ne $vp -and $vp -gt 0 -and $cd.Count -gt 0 -and [math]::Abs($cd.Count*$vp-$rest) -le 1){ $n=$cd.Count; $p=$rest/$n }
+        else{ $n=1; $p=$rest; $dq=ApDate (ACell $r $A_DQUIT)            # resto quitado de uma vez (a vista / cartao)
+          $one=$(if($dq -ne ''){$dq}elseif($cd.Count -gt 0){$cd[0]}else{$sd}); $cd=New-Object System.Collections.Generic.List[string]; if($one -ne ''){ $cd.Add($one) } }
+        $gen=0
+        for($k=0;$k -lt $n;$k++){
+          if($k -lt $cd.Count){ $pd.Add($cd[$k]) }
+          elseif($pd.Count -gt 0){ $pd.Add((ApAddM $pd[$pd.Count-1] 1 $ve)); $gen++ }
+          elseif($sd -ne ''){ $pd.Add((ApAddM $sd 1 $(if($ve -gt 0){$ve}else{1}))); $gen++ }
+          else{ $gen=-1; break } }
+        if($gen -lt 0){ ApIssue $ln 'nodates' '' 0 $rest; $n=0; $p=0.0; $pd.Clear() }
+        elseif($gen -gt 0){ ApIssue $ln 'parcgen' '' $gen $p }
+        elseif($cd.Count -gt $n -and $n -gt 1){ ApIssue $ln 'parcextra' '' $cd.Count $n } }   # mais datas que parcelas (prorrogadas/remarcadas): usei as primeiras
+      if($d -eq '' -and $ren -eq 0){ ApIssue $ln 'nodate' $coqT 0 0 }
+      $apSales+=[pscustomobject]@{d=$d;t=$t;v=[math]::Round($v,2);s=[math]::Round($s,2);sd=$sd;n=$n;p=[math]::Round($p,2);pd=[string[]]$pd.ToArray()
+        st=$sit;cy=$cy;ren=$ren;e=$e;f=$fT;sel=$sel;pf=$pf1;pp=$pf2;ve=$ve;l=$ln} }
   }
-  Write-Host ("APICE: {0} ativas ({1} inativas fora) | {2} vendas no financeiro, {3} sem data | vendido R$ {4} | {5} avisos p/ conferir" -f $apAtivas,$apInativas,$apSales.Count,@($apSales | Where-Object { $_.d -eq '' }).Count,(M0 (($apSales | Measure-Object v -Sum).Sum)),$apIssues.Count)
+  # vendas manuais confirmadas: descontam as que JA apareceram na planilha (mesmo valor, data >= $AP_MANUAL.desde)
+  $apManIn=0; foreach($x in $apSales){ $dx=$(if($x.d -ne ''){$x.d}elseif($x.e -ne ''){$x.e}else{$x.sd}); if([math]::Abs($x.v-$AP_MANUAL.v) -lt 1 -and $dx -ge $AP_MANUAL.desde){ $apManIn++ } }
+  $apManLeft=[Math]::Max(0,$AP_MANUAL.n-$apManIn)
+  if(-not $apFail){ for($k=0;$k -lt $apManLeft;$k++){ $apSales+=[pscustomobject]@{d=$AP_MANUAL.d;t='';v=$AP_MANUAL.v;s=0;sd='';n=0;p=0;pd=[string[]]@();st='A';cy=1;ren=0;e='';f='';sel='';pf='';pp='';ve=0;l=0;man=1} } }
+  $apTotAll=0.0; foreach($x in $apSales){ $apTotAll+=$x.v }; foreach($x in $apCanc){ $apTotAll+=$x.v }
+  Write-Host ("APICE: {0} ativas + {1} finalizadas = {2} vendas ({3} renovacoes 2o ciclo) | {4} canceladas fora | {5} manuais (+{6} ja na planilha) | vendido R$ {7} | soma c/ canceladas R$ {8} | {9} avisos" -f $apAtivaN,$apFinal,$apAtivas,$apRen,$apInativas,$apManLeft,$apManIn,(M0 (($apSales | Measure-Object v -Sum).Sum)),(M0 $apTotAll),$apIssues.Count)
+  foreach($x in $apSales){ $chk=$x.s+$x.n*$x.p; if($x.n -gt 0 -and [math]::Abs($chk-$x.v) -gt 1){ Write-Host ("::warning::APICE linha {0}: sinal+parcelas ({1}) != VALOR ({2})" -f $x.l,$chk,$x.v) } }
 }
 
 # ===================================================================
@@ -864,15 +919,18 @@ Write-Host ("PERFIL: {0} qualificadas | {1} compras casadas c/ typeform ({2} de 
 
 # ===================================================================
 #  APICE (financeiro) + ASCENSAO — tudo da planilha VENDAS MASTERMIND (secao "APICE" acima)
-#  data-apice.js = vendas ativas {d=dia do coquetel (venda+entrada), t=texto se nao for data, v=ticket total,
-#  s=entrada/sinal, n=qtd parcelas, p=valor da parcela} + avisos p/ conferir na planilha. O FRONT monta o
-#  cronograma (entrada no dia + parcela todo dia 1 a partir do mes seguinte) -> "hoje" e sempre o real.
+#  data-apice.js = vendas (Ativa + Finalizadas + manuais) {d=dia do Cocktail, t=texto se nao for data, v=ticket,
+#  s=entrada, sd=dia da entrada, n=qtd parcelas, p=parcela, pd=[data de cada parcela], st=A/F, cy=ciclo, ren=renovacao,
+#  e=entrada no programa, f=termino, sel=vendedora, pf/pp=plataforma entrada/parcelas, ve=dia de vencimento, man=manual}
+#  + canceladas (so p/ raio-x, sem PII) + avisos. O FRONT monta o caixa pelas datas -> "hoje" e sempre o real.
 #  O perfil das participantes vem do data-perfil.js (linhas A).
 # ===================================================================
 if($Mode -eq 'all' -or $Mode -eq 'apice' -or $Mode -eq 'ascensao'){
   $apTotVal=0.0; foreach($x in $apSales){ $apTotVal += $x.v }
-  $apice=[pscustomobject]@{ generatedAt=$nowIso; generatedAtBR=$nowBR; ativas=$apAtivas; inativas=$apInativas
-    sales=@($apSales); issues=@($apIssues) }
+  $apice=[pscustomobject]@{ generatedAt=$nowIso; generatedAtBR=$nowBR; fonte='Vendas Mastermind - Vendas Geral'
+    ativas=$apAtivas; ativasN=$apAtivaN; finalizadas=$apFinal; inativas=$apInativas; canceladas=$apInativas; renovacoes=$apRen
+    manual=[pscustomobject]@{ n=$apManLeft; confirmadas=$AP_MANUAL.n; naPlanilha=$apManIn; v=$AP_MANUAL.v; d=$AP_MANUAL.d }
+    sales=@($apSales); canc=@($apCanc); issues=@($apIssues) }
   if(($Mode -eq 'all' -or $Mode -eq 'apice') -and -not $apFail){ WriteJs 'data-apice.js' 'DASH_APICE' $apice }
 
   # --- ASCENSAO: escada de valor Trafego -> Cocktail -> Apice. Valor REAL de cada participante (VALOR da planilha) ---
@@ -889,7 +947,7 @@ if($Mode -eq 'all' -or $Mode -eq 'apice' -or $Mode -eq 'ascensao'){
   $ascArr=@($ascDaily.Values | Sort-Object date | ForEach-Object { [pscustomobject]@{date=$_.date;asc=$_.asc;val=[math]::Round($_.val,2)} })
   $apTicket=0; if($apSales.Count){ $apTicket=[math]::Round($apTotVal/$apSales.Count,2) }
   $asc=[pscustomobject]@{ generatedAt=$nowIso; generatedAtBR=$nowBR; apiceTicket=$apTicket; totalValor=[math]::Round($apTotVal,2)
-    totalApice=$apAtivas; ascTotal=($ascE+$ascN); ascByEmail=$ascE; ascByName=$ascN; ascDaily=$ascArr }
+    totalApice=($apAtivas+$apManLeft); ascTotal=($ascE+$ascN); ascByEmail=$ascE; ascByName=$ascN; ascDaily=$ascArr }
   if(($Mode -eq 'all' -or $Mode -eq 'ascensao') -and -not $apFail){ WriteJs 'data-ascensao.js' 'DASH_ASC' $asc }
   Write-Host ("ASCENSAO: {0} rastreadas (email={1} nome={2}) de {3} ativas no Apice | ticket medio R$ {4}" -f ($ascE+$ascN),$ascE,$ascN,$apAtivas,(M0 $apTicket))
 }
