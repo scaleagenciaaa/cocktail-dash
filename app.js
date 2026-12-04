@@ -371,10 +371,11 @@ function renderFunnel(cur,prev){
   // reuniões agendadas (Clint): mesmo período e o período anterior de mesmo tamanho, como o resto do funil
   const agLen=dayspan(state.start,state.end), agPe=fmtD(addDays(parseD(state.start),-1)), agPs=fmtD(addDays(parseD(agPe),-(agLen-1)));
   const agC=AG?agCount(state.start,state.end):null, agP=AG?agCount(agPs,agPe):null;
+  const agB=AG?agBuyers(state.start,state.end):{n:0,viaAg:0};
   const cpaC=agC&&agC.n?cur.spend/agC.n:null, cpaP=agP&&agP.n?prev.spend/agP.n:null;
   const agRow = agC ? [{label:'📅 Reuniões agendadas', val:int(agC.n), sk:'Custo por agendamento', sv:cpaC!=null?money(cpaC):'—', sd:(cpaC!=null&&cpaP!=null)?deltaHTML(cpaC,cpaP,false):'',
        x2:`MQL que agendaram: <b>${pct(safe(agC.n,c.qlf)*100)}</b> <span class="sub">(${int(agC.n)} de ${int(c.qlf)})</span>`,
-       rl:'🤝 Conversão de reunião', rv:`${pct(safe(agC.won,agC.n)*100)} <span class="sub">(${int(agC.won)} de ${int(agC.n)} viraram venda)</span>`, d:(agP&&agP.n)?deltaHTML(safe(agC.won,agC.n)*100,safe(agP.won,agP.n)*100):'', hl:true}] : [];
+       rl:'🤝 Conversão de reunião', rv:`${pct(safe(agC.won,agC.n)*100)} <span class="sub">(${int(agC.won)} de ${int(agC.n)} viraram venda)</span>${agB.n?`<br><span class="sub">🛒 ${int(agB.viaAg)} de ${int(agB.n)} compradoras do período passaram por reunião</span>`:''}`, d:(agP&&agP.n)?deltaHTML(safe(agC.won,agC.n)*100,safe(agP.won,agP.n)*100):'', hl:true}] : [];
   const rows=[
     {label:'Impressões', val:int(c.impr), sk:'CPM', sv:money(c.cpm), rl:'CTR', rv:pct(c.ctr), d:deltaHTML(c.ctr,p.ctr)},
     {label:'Link Clicks', val:int(c.clicks), sk:'CPC', sv:money(c.cpc), rl:'CR (clique → LP)', rv:pct(c.cr), d:deltaHTML(c.cr,p.cr)},
@@ -1537,10 +1538,18 @@ const AG = window.DASH_AGENDA || null;
 const AG_COLORS = { Evellyn:'#7c5cff', Mayara:'#14b8a6', Mayra:'#f59e0b', Sabrina:'#ec4899', Comercial:'#94a3b8' };
 const AG_PAL = ['#7c5cff','#14b8a6','#f59e0b','#ec4899','#3b82f6','#ef4444','#94a3b8'];
 const agColor = (n,i) => AG_COLORS[n] || AG_PAL[i % AG_PAL.length];
-const AG_ROWS = (()=>{ if(!AG) return []; return arr(AG.rows).map(r=>({id:r[0],d:r[1],seller:AG.sellers[r[2]]||'—',real:!!r[3],neg:!!r[4],res:r[5],lead:r[6],hrs:r[7],why:r[9]||''})); })();
+// compradoras (Kiwify + vendas manuais): código da lead -> 1ª compra. Reunião "virou venda" = negócio ganho na Clint OU a lead comprou
+// a partir do dia do agendamento (tolerância de 2 dias antes, p/ venda fechada antes do registro na Clint). Vale p/ qualquer período.
+const BUY = (window.DASH_BUYERS && window.DASH_BUYERS.ids) || {};
+const AG_ROWS = (()=>{ if(!AG) return []; return arr(AG.rows).map(r=>{ const b=BUY[r[0]]; const won = r[5]===2 || (!!b && b>=fmtD(addDays(parseD(r[1]),-2)));
+  return {id:r[0],d:r[1],seller:AG.sellers[r[2]]||'—',real:!!r[3],neg:!!r[4],res:r[5],won,buy:b||'',lead:r[6],hrs:r[7],why:r[9]||''}; }); })();
+// compradoras do período [a,b] e quantas passaram por reunião agendada (agendou até 2 dias depois da compra)
+function agBuyers(a,b){ const first=new Map(); for(const r of AG_ROWS){ if(!first.has(r.id)||r.d<first.get(r.id)) first.set(r.id,r.d); }
+  let n=0, viaAg=0; for(const id in BUY){ const d=BUY[id]; if(d<a||d>b) continue; n++; const f=first.get(id); if(f && f<=fmtD(addDays(parseD(d),2))) viaAg++; }
+  return {n,viaAg}; }
 // agendamentos num intervalo (Funil e Consolidado). seller = vendedora da Kiwify/planilha: casa pelo 1º nome com quem agendou na Clint.
 function agCount(a,b,seller){ const s1=seller?nkey(pretty(seller)).split(' ')[0]:''; let n=0, won=0;
-  for(const r of AG_ROWS){ if(r.d<a||r.d>b) continue; if(s1 && nkey(r.seller).split(' ')[0]!==s1) continue; n++; if(r.res===2) won++; }
+  for(const r of AG_ROWS){ if(r.d<a||r.d>b) continue; if(s1 && nkey(r.seller).split(' ')[0]!==s1) continue; n++; if(r.won) won++; }
   return {n,won}; }
 function agMed(a){ const s=a.filter(v=>v!=null&&v>=0).sort((x,y)=>x-y), n=s.length; if(!n) return null; return n%2?s[n>>1]:(s[n/2-1]+s[n/2])/2; }
 const agDur = h => h==null ? '—' : (h<1 ? `${Math.max(1,Math.round(h*60))} min` : (h<48 ? `${h.toLocaleString('pt-BR',{maximumFractionDigits:1})} h` : `${(h/24).toLocaleString('pt-BR',{maximumFractionDigits:1})} dias`));
@@ -1549,14 +1558,14 @@ function renderAgenda(){
   if(!AG){ hero.innerHTML='<div class="sub">Sem dados de agendamento ainda.</div>'; return; }
   const P=AG_ROWS.filter(r=>r.d>=state.start&&r.d<=state.end), n=P.length;
   const m=sumDaily(state.start,state.end), spend=m.spend||0, mql=m.qlf||0;
-  const won=P.filter(r=>r.res===2).length, open=P.filter(r=>r.res===1).length, lost=P.filter(r=>r.res===-1).length;
-  const adv=P.filter(r=>r.real||r.neg||r.res===2).length;
-  const medH=agMed(P.map(r=>r.hrs));
+  const won=P.filter(r=>r.won).length, open=P.filter(r=>!r.won&&r.res===1).length, lost=P.filter(r=>!r.won&&r.res===-1).length;
+  const adv=P.filter(r=>r.real||r.neg||r.won).length;
+  const medH=agMed(P.map(r=>r.hrs)), agBP=agBuyers(state.start,state.end);
   const cpa=n?spend/n:null, conv=n?won/n*100:0, rateMql=mql?n/mql*100:0;
   const at=String(AG.at||''), atTxt=at?`${at.slice(8,10)}/${at.slice(5,7)} às ${at.slice(11,16)}`:'—';
   document.getElementById('agSrc').innerHTML=`<i></i>Clint · atualizado ${atTxt}`;
   document.getElementById('agIntro').innerHTML = n
-    ? `No período, o comercial agendou <b>${int(n)}</b> ${n===1?'reunião':'reuniões'} e <b>${int(won)}</b> já ${won===1?'virou venda':'viraram venda'}. Cada agendamento custou <b>${money(cpa)}</b> em tráfego.`
+    ? `No período, o comercial agendou <b>${int(n)}</b> ${n===1?'reunião':'reuniões'} e <b>${int(won)}</b> já ${won===1?'virou venda':'viraram venda'}. Cada agendamento custou <b>${money(cpa)}</b> em tráfego.${agBP.n?` Das <b>${int(agBP.n)}</b> compradoras do período, <b>${int(agBP.viaAg)}</b> passaram por reunião.`:''}`
     : 'Nenhuma reunião agendada no período selecionado.';
   const kpi=(ic,v,l,s,cl)=>`<div class="ag-kpi ${cl||''}"><div class="ag-kpi-i">${ic}</div><div class="ag-kpi-v">${v}</div><div class="ag-kpi-l">${l}</div>${s?`<div class="ag-kpi-s">${s}</div>`:''}</div>`;
   hero.innerHTML =
@@ -1574,7 +1583,7 @@ function renderAgenda(){
     return `<div class="agf-row"><div class="agf-l">${s[0]}</div><div class="agf-bar"><span style="width:${w.toFixed(1)}%;background:${s[2]}"><b>${int(s[1])}</b></span></div><div class="agf-c">${i&&prev?`${pct(s[1]/prev*100)}<small> da etapa anterior</small>`:''}</div></div>`; }).join('') +
     `<div class="micro-note" style="margin-left:0;margin-top:6px">"Seguiram" = foram para Reunião Realizada, Em Negociação ou compraram. As etapas usam a data de cada coisa no período (MQL pela entrada, reunião pelo dia do agendamento).</div>`;
   // ---- vendedoras ----
-  const sm=new Map(); P.forEach(r=>{ let o=sm.get(r.seller); if(!o){ o={name:r.seller,n:0,won:0,open:0,lost:0,adv:0,h:[]}; sm.set(r.seller,o); } o.n++; if(r.res===2) o.won++; else if(r.res===1) o.open++; else if(r.res===-1) o.lost++; if(r.real||r.neg||r.res===2) o.adv++; o.h.push(r.hrs); });
+  const sm=new Map(); P.forEach(r=>{ let o=sm.get(r.seller); if(!o){ o={name:r.seller,n:0,won:0,open:0,lost:0,adv:0,h:[]}; sm.set(r.seller,o); } o.n++; if(r.won) o.won++; else if(r.res===1) o.open++; else if(r.res===-1) o.lost++; if(r.real||r.neg||r.won) o.adv++; o.h.push(r.hrs); });
   const ss=[...sm.values()].sort((a,b)=>b.n-a.n||b.won-a.won), maxN=Math.max(1,...ss.map(x=>x.n));
   const bestConv=ss.filter(x=>x.n>=5).sort((a,b)=>b.won/b.n-a.won/a.n)[0], fastest=ss.filter(x=>x.n>=5).map(x=>({x,h:agMed(x.h)})).filter(o=>o.h!=null).sort((a,b)=>a.h-b.h)[0];
   document.getElementById('agSellers').innerHTML = ss.length ? ss.map((x,i)=>{ const c=agColor(x.name,AG.sellers.indexOf(x.name)), cv=x.n?x.won/x.n*100:0, h=agMed(x.h);
@@ -1604,7 +1613,7 @@ function renderAgenda(){
   // ---- por campanha (lead -> campanha pelo código da aba Qualificação) ----
   const camOf=new Map(); (typeof QL_ROWS!=='undefined'?QL_ROWS:[]).forEach(r=>{ if(!camOf.has(r.id)) camOf.set(r.id,r.camp); });
   const cm=new Map(); let noAttr=0;
-  for(const r of P){ const c=camOf.get(r.id); if(!c){ noAttr++; continue; } let o=cm.get(c); if(!o){ o={camp:c,n:0,won:0,spend:0}; cm.set(c,o); } o.n++; if(r.res===2) o.won++; }
+  for(const r of P){ const c=camOf.get(r.id); if(!c){ noAttr++; continue; } let o=cm.get(c); if(!o){ o={camp:c,n:0,won:0,spend:0}; cm.set(c,o); } o.n++; if(r.won) o.won++; }
   for(const g of D.grain){ if(g.date<state.start||g.date>state.end||!g.spend) continue; const o=cm.get(g.campaign); if(o) o.spend+=g.spend; }
   const cl=[...cm.values()].map(o=>({...o,cpa:o.n&&o.spend?o.spend/o.n:null})).sort((a,b)=>b.n-a.n||(a.cpa||1e12)-(b.cpa||1e12));
   const cheap=cl.filter(o=>o.n>=3&&o.cpa!=null).sort((a,b)=>a.cpa-b.cpa)[0];
@@ -1746,7 +1755,7 @@ function heat(v,min,max,mode){
 function renderDaily(){
   // ordem pedida pelo cliente (28/10): Investimento, CPM, CPC, Connect Rate, Conversão de página, Leads, CPL, QLF, CPL QLF, % QLF
   // (+ Vendas e CTR no fim). Connect = LPV ÷ cliques; Conversão de página = leads ÷ LPV (padrão da agência p/ Meta).
-  const agWon=new Map(); for(const a of (AG_ROWS||[])){ if(a.res===2) agWon.set(a.d,(agWon.get(a.d)||0)+1); }   // reuniões agendadas no dia que viraram venda (Clint: negócio ganho)
+  const agWon=new Map(); for(const a of (AG_ROWS||[])){ if(a.won) agWon.set(a.d,(agWon.get(a.d)||0)+1); }   // reuniões agendadas no dia que viraram venda (Clint: negócio ganho)
   const rows=seriesDaily(state.start,state.end).slice().reverse().map(d=>({   // mais recente primeiro
     date:d.date, spend:d.spend, leads:d.leads, qlf:d.qlf, sales:d.sales, impr:d.impr, clicks:d.clicks, lpv:d.lpv, rok:d.rok||0, rno:d.rno||0, txr:realM(d).rate,
     cpm:safe(d.spend,d.impr)*1000, cpc:safe(d.spend,d.clicks), connect:safe(d.lpv,d.clicks)*100, convlp:safe(d.leads-(FORMS_LD.get(d.date)||0),d.lpv)*100,
@@ -1971,7 +1980,7 @@ function agApply(){ if(AG_APPLIED||!AG) return; AG_APPLIED=true;
   const info=new Map(); QL_ROWS.forEach(r=>{ if(!info.has(r.id)) info.set(r.id,r); });
   const gm=new Map(); D.grain.forEach(r=>gm.set(qlKey(r.date,r.campaign,r.adset,r.ad),r));
   const dm=new Map(); D.daily.forEach(r=>dm.set(r.date,r));
-  for(const a of AG_ROWS){ const w=a.res===2?1:0; const d=dm.get(a.d); if(d){ d.ag=(d.ag||0)+1; d.agw=(d.agw||0)+w; }
+  for(const a of AG_ROWS){ const w=a.won?1:0; const d=dm.get(a.d); if(d){ d.ag=(d.ag||0)+1; d.agw=(d.agw||0)+w; }
     const q=info.get(a.id); if(!q) continue; const k=qlKey(a.d,q.camp,q.adset,q.ad); let g=gm.get(k);
     if(!g){ g={date:a.d,campaign:q.camp,adset:q.adset,ad:q.ad,spend:0,impr:0,clicks:0,lpv:0,leads:0,qlf:0,sales:0,revenue:0,ag:0,agw:0}; D.grain.push(g); gm.set(k,g); }
     g.ag=(g.ag||0)+1; g.agw=(g.agw||0)+w; } }

@@ -309,6 +309,13 @@ $manualExtras=@($manualByEmail.Values)   # 1 registro por pessoa (fora da kiwify
 $extras=@()
 foreach($m in $manualExtras){ if($m.dtKey -ne '' -and $m.dtKey -ge $VENDAS_FROM){ $extras += [pscustomobject]@{date=$m.dtKey;email=$m.email;valor=$m.valor;seller=$m.seller} } }
 foreach($x in $extras){ $o=GetDay $x.date; $o.sales++; $o.revenue += $x.valor }   # entra no daily/funil/ROAS
+# compradoras do FUNIL (mesmas regras do daily: kiwify paga sem cancelado + extras) -> 1a data de compra por e-mail.
+# Vira data-buyers.js (so codigo anonimo + data) p/ a dash cruzar REUNIAO (Clint) x VENDA REAL.
+$buyFirst=@{}
+foreach($r in $kd){ if((Norm $r[$K_STAT]) -ne 'paid'){continue}; $em=(Norm $r[$K_EMAIL]).ToLower(); if($em -notmatch '@' -or $vendaExclE.ContainsKey($em)){continue}
+  $nk=NameKey $r[$K_NOME]; if($nk -match ' ' -and $vendaExclN.ContainsKey($nk)){continue}
+  $d=BrDate $r[$K_DATE]; if($d -eq ''){continue}; if(-not $buyFirst.ContainsKey($em) -or $d -lt $buyFirst[$em]){ $buyFirst[$em]=$d } }
+foreach($x in $extras){ $em=([string]$x.email).ToLower(); if($em -notmatch '@'){continue}; if(-not $buyFirst.ContainsKey($em) -or $x.date -lt $buyFirst[$em]){ $buyFirst[$em]=$x.date } }
 
 # vendas por dia × vendedora (coluna "Tracking src") — aba Comercial (period-aware)
 # normaliza caixa do nome (fonte mistura "Michele"/"michele" -> nao dividir a vendedora)
@@ -491,6 +498,12 @@ $nowIso = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
 $nowBR  = [System.TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, 'E. South America Standard Time').ToString('dd/MM/yyyy HH:mm')
 $utf8 = [System.Text.UTF8Encoding]::new($false)
 function WriteJs($file,$var,$obj){ $j=$obj|ConvertTo-Json -Depth 9 -Compress; [IO.File]::WriteAllText((Join-Path $root $file), ("window.$var="+$j+";"), $utf8) }
+# data-buyers.js: codigo anonimo da compradora (mesmo hash do data-agenda.js) -> 1a data de compra. Sem dado pessoal.
+$buyIds=[ordered]@{}; foreach($em in ($buyFirst.Keys | Sort-Object)){ $buyIds[(LeadId $em)]=$buyFirst[$em] }
+$buyJs='window.DASH_BUYERS='+(([pscustomobject]@{ at=(Get-Date).ToUniversalTime().AddHours(-3).ToString('yyyy-MM-dd HH:mm'); ids=$buyIds }) | ConvertTo-Json -Depth 3 -Compress)+';'
+if($buyJs -match '@'){ throw 'ERRO: @ no data-buyers.js' }
+[IO.File]::WriteAllText((Join-Path $root 'data-buyers.js'), $buyJs, $utf8)
+Write-Host ("BUYERS: {0} compradoras com data (data-buyers.js)" -f $buyIds.Count)
 
 # ===================================================================
 #  INSIGHTS ENGINE — emite DADOS estruturados (prosa PT-BR fica no app.js)
