@@ -227,6 +227,19 @@ try{
 }catch{}
 $evDiscovered=($VENDAS_GIDS.Count -ge 10)   # so confio no conjunto de datas se veio da descoberta (fallback pode estar desatualizado)
 if($VENDAS_GIDS.Count -lt 10){ $VENDAS_GIDS=$VENDAS_GIDS_FB; $VENDAS_EVDATE=$VENDAS_EVDATE_FB }   # fallback se a descoberta falhar
+# --- PLANILHA DO COMERCIAL 2027 (enviada pelo Erick em 08/12/2026): 1 aba por Cocktail do calendario ("18 JAN") ---
+# Mesmo formato do controle 2026, mas DT COMPRA vem com ano. Entra DEPOIS das abas 2026 -> numa remarcacao a aba 2027 vence.
+# A data da aba sai do CALENDARIO (EvKeyDM), nao da ordem das abas (aqui elas nao estao em ordem: 06 JUL antes de 15 JUN).
+$VENDAS27_ID='1AR68-pzQI5yCgGg3HOdUC0TlEx64VjDTu0DtDXHlTFs'; $VENDAS_SRC=@{}; $n27=0
+foreach($g in $VENDAS_GIDS){ $VENDAS_SRC[$g]=$VENDAS_ID }
+try{
+  $html27=(New-Object System.Net.WebClient -Property @{Encoding=[Text.Encoding]::UTF8}).DownloadString("https://docs.google.com/spreadsheets/d/$VENDAS27_ID/htmlview")
+  foreach($mm in [regex]::Matches($html27,'name:\s*"((?:[^"\\]|\\.)*)",[^}]*?gid:\s*"(\d+)"')){
+    $nm=$mm.Groups[1].Value; $gid=$mm.Groups[2].Value
+    if($nm -match '(?i)^\s*(\d{1,2})\s*(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)'){
+      $k='27_'+$gid; $VENDAS_GIDS+=$k; $VENDAS_SRC[$k]=$VENDAS27_ID; $VENDAS_EVDATE[$k]=(EvKeyDM ([int]$Matches[1]) ([int]$mesMap[$Matches[2].ToLower()])); $n27++ } }
+}catch{ Write-Host "::warning::planilha do comercial 2027 nao baixou: $($_.Exception.Message)" }
+Write-Host ("VENDAS 2027: {0} abas na planilha nova" -f $n27)
 $evTabDates=@{}; foreach($v in $VENDAS_EVDATE.Values){ $evTabDates[$v]=1 }   # datas que TEM aba = eventos que existem
 
 # --- CANCELAMENTOS: quem o comercial MARCOU sai de TUDO (vaga + faturamento + venda), por e-mail E nome ---
@@ -234,9 +247,10 @@ $evTabDates=@{}; foreach($v in $VENDAS_EVDATE.Values){ $evTabDates[$v]=1 }   # d
 # ⚠️ Cancelamento tem que ser MARCADO (vermelho ou aba "cancelado"), NAO apenas APAGADO — apagar a linha
 # fica identico a uma venda kiwify ainda nao lancada, sem como diferenciar. $vendaExclE=e-mails, $vendaExclN=nomes.
 $vendaExclE=@{}; $vendaExclN=@{}
-try{   # (a) linhas vermelhas (FF0000) via XLSX
-  $wcX=New-Object System.Net.WebClient; $xlsx=Join-Path $dataDir 'vendas.xlsx'; $wcX.DownloadFile("https://docs.google.com/spreadsheets/d/$VENDAS_ID/export?format=xlsx",$xlsx)
-  $xdir=Join-Path $dataDir 'vendas_x'; if(Test-Path $xdir){Remove-Item $xdir -Recurse -Force}
+foreach($xid in @($VENDAS_ID,$VENDAS27_ID)){
+try{   # (a) linhas vermelhas (FF0000) via XLSX (controle 2026 e 2027)
+  $wcX=New-Object System.Net.WebClient; $xlsx=Join-Path $dataDir ('vendas_'+$xid.Substring(0,6)+'.xlsx'); $wcX.DownloadFile("https://docs.google.com/spreadsheets/d/$xid/export?format=xlsx",$xlsx)
+  $xdir=Join-Path $dataDir ('vendas_x_'+$xid.Substring(0,6)); if(Test-Path $xdir){Remove-Item $xdir -Recurse -Force}
   Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory($xlsx,$xdir)
   $stylesX=[xml](Get-Content "$xdir\xl\styles.xml" -Raw -Encoding UTF8)
   $xfFill=@(); foreach($xf in $stylesX.styleSheet.cellXfs.xf){ $xfFill+=[int]$xf.fillId }
@@ -253,7 +267,7 @@ try{   # (a) linhas vermelhas (FF0000) via XLSX
         foreach($c in $row.c){ $s=0; if($c.s){$s=[int]$c.s}; if($redIds.ContainsKey($xfFill[$s])){$isRed=$true}
           $val=''; if($c.t -eq 's'){ if($c.v -ne $null){$val=$ssX[[int]$c.v]} } elseif($c.v -ne $null){$val=[string]$c.v}; if($val -match '@'){$em=($val -replace [char]0x200b,'').Trim().ToLower()} }
         if($isRed -and $em -match '@'){ $vendaExclE[$em]=1 } } } }
-}catch{}
+}catch{} }
 try{   # (b) aba "cancelado" (gid 803943340): exclui por e-mail E nome
   $cc=Join-Path $dataDir 'venda_cancel.csv'; Get-Sheet $VENDAS_ID '803943340' $cc
   foreach($row in (Read-Csv $cc)){ $ce='';$cn=''; for($ci=0;$ci -lt $row.Count;$ci++){ $c=(Norm $row[$ci]).ToLower(); if($c -match '@'){ $ce=($c -split '[;,\s]')[0]; if($ci -gt 0){$cn=Norm $row[$ci-1]}; break } }
@@ -284,11 +298,14 @@ foreach($r in $kd){ if((Norm $r[$K_STAT]) -ne 'paid'){continue}; $e=(Norm $r[$K_
 $manualByEmail=[ordered]@{}; $manEvByEmail=[ordered]@{}   # manEvByEmail = col G (DATA COCKTAIL) por pessoa, AUTORITATIVO p/ a aba Datas (inclui kiwify remanejadas)
 foreach($vg in $VENDAS_GIDS){
   $vc=Join-Path $dataDir "venda_$vg.csv"
-  try{ Get-SheetExport $VENDAS_ID $vg $vc }catch{ continue }   # export (NAO gviz): gviz apaga o texto "CONVIDADA" da col F (coluna de valor)
+  $srcId=$VENDAS_ID; if($VENDAS_SRC.ContainsKey($vg)){ $srcId=$VENDAS_SRC[$vg] }; $realGid=($vg -replace '^27_','')
+  try{ Get-SheetExport $srcId $realGid $vc }catch{ continue }   # export (NAO gviz): gviz apaga o texto "CONVIDADA" da col F (coluna de valor)
   if(-not (Test-Path $vc)){ continue }
   $vv=Read-Csv $vc; if($vv.Count -lt 1){ continue }
   $tabEv=''; if($VENDAS_EVDATE.ContainsKey($vg)){ $tabEv=$VENDAS_EVDATE[$vg] }
+  $hG=-1; $hB=-1   # colunas pelo CABECALHO quando a aba tem (planilha 2027: DT COMPRA com ano "07/10/2026" seria lida como data de evento)
   foreach($row in $vv){
+    if($hG -lt 0){ for($ci=0;$ci -lt $row.Count;$ci++){ $hc=Norm $row[$ci]; if($hc -eq 'DATA COCKTAIL'){$hG=$ci}; if($hc -eq 'DT COMPRA'){$hB=$ci} }; if($hG -ge 0){ continue } }
     $e=''; $nome=''; for($ci=0;$ci -lt $row.Count;$ci++){ $c=(Norm $row[$ci]).ToLower(); if($c -match '@'){ $e=($c -split '[;,\s]')[0]; if($ci -gt 0){ $nome=Norm $row[$ci-1] }; break } }
     # CONVIDADA (pedido do cliente 27/10/2026): comercial escreve "CONVIDADA" na col F (VALOR) ou na forma de
     # pagamento. Ocupa VAGA (aba Datas) mas NAO e venda paga -> fora do funil/ROAS/faturamento.
@@ -302,14 +319,19 @@ foreach($vg in $VENDAS_GIDS){
     if(-not $isGuest -and $val -le 0){ continue }    # sem VALOR = ainda nao e venda
     if($vendaExclE.ContainsKey($e)){ continue }        # cancelado (vermelho/aba cancelado) por e-mail
     $nmc=NameKey $nome; if($nmc -match ' ' -and $vendaExclN.ContainsKey($nmc)){ continue }   # ...ou por nome
-    $evk=''; $sel=''; for($ci=0;$ci -lt $row.Count;$ci++){ $c=Norm $row[$ci]; if($c -match $reEvDate){ $evk=(EvKeyDM ([int]$Matches[1]) ([int]$Matches[2]) ([int]$Matches[3])); if($ci+1 -lt $row.Count){ $sel=Norm $row[$ci+1] }; break } }
-    if($evk -eq ''){ $evk=$tabEv }                   # fallback: data do evento da propria aba
+    $evk=''; $sel=''
+    if($hG -ge 0 -and $hG -lt $row.Count -and (Norm $row[$hG]) -match $reEvDate){ $evk=(EvKeyDM ([int]$Matches[1]) ([int]$Matches[2]) ([int]$Matches[3])); if($hG+1 -lt $row.Count){ $sel=Norm $row[$hG+1] } }
+    if($evk -eq '' -and $vg -notlike '27_*'){ for($ci=0;$ci -lt $row.Count;$ci++){ $c=Norm $row[$ci]; if($c -match $reEvDate){ $evk=(EvKeyDM ([int]$Matches[1]) ([int]$Matches[2]) ([int]$Matches[3])); if($ci+1 -lt $row.Count){ $sel=Norm $row[$ci+1] }; break } } }
+    if($evk -eq ''){ $evk=$tabEv }
+    elseif($vg -like '27_*' -and $tabEv -ne '' -and $evk -lt $tabEv){ $evk=$tabEv }   # planilha 2027: col G com data ANTERIOR a da aba = remarcada e a col G ficou velha -> vale a aba                   # fallback: data do evento da propria aba
     elseif($evDiscovered -and $tabEv -ne '' -and -not $evTabDates.ContainsKey($evk)){ $evk=$tabEv }   # col G com data que NAO tem aba (typo, ex. 08/04 na aba 7 Abril; data da compra no lugar do evento) -> evento da propria aba
     $manEvByEmail[$e]=[pscustomobject]@{ev=$evk;val=$val;guest=$isGuest;nome=$nome}   # col G p/ Datas — ULTIMA aba vence (reschedule mais recente)
     if($isGuest){ continue }                         # convidada: so a vaga, nunca venda
     if($kiwPaidEmails.ContainsKey($e)){ continue }   # FUNIL: so nao-kiwify por e-mail
     $nk=NameKey $nome; if($nk -match ' ' -and $kiwNames.ContainsKey($nk)){ continue }   # ...E nao-kiwify por NOME (mesma pessoa c/ e-mail digitado diferente/typo) -> nao duplica a venda no funil/ROAS
-    $dtk=''; foreach($cell in $row){ $c=Norm $cell; if($c -match $reBuyDate){ $bmo=[int]$Matches[2]; $bdd=[int]$Matches[1]; $by=2026; if($evk -match '^(\d{4})-(\d\d)'){ $by=[int]$Matches[1]; if($bmo -gt [int]$Matches[2]){ $by-- } }; if($bmo -ge 1 -and $bmo -le 12){ $dtk=('{0}-{1:d2}-{2:d2}' -f $by,$bmo,$bdd) }; break } }   # ano da compra = ano do evento (compra em mes depois do evento = ano anterior)
+    $dtk=''
+    if($hB -ge 0 -and $hB -lt $row.Count -and (Norm $row[$hB]) -match '^(\d{1,2})/(\d{1,2})/(\d{4})'){ $dtk=('{0}-{1:d2}-{2:d2}' -f [int]$Matches[3],[int]$Matches[2],[int]$Matches[1]) }
+    if($dtk -eq '') { foreach($cell in $row){ $c=Norm $cell; if($c -match $reBuyDate){ $bmo=[int]$Matches[2]; $bdd=[int]$Matches[1]; $by=2026; if($evk -match '^(\d{4})-(\d\d)'){ $by=[int]$Matches[1]; if($bmo -gt [int]$Matches[2]){ $by-- } }; if($bmo -ge 1 -and $bmo -le 12){ $dtk=('{0}-{1:d2}-{2:d2}' -f $by,$bmo,$bdd) }; break } } }   # ano da compra = ano do evento (compra em mes depois do evento = ano anterior)
     if(-not $manualByEmail.Contains($e)){ $manualByEmail[$e]=[pscustomobject]@{email=$e;valor=$val;dtKey=$dtk;evKey=$evk;seller=$sel} }
     else{ $o=$manualByEmail[$e]; if($o.evKey -eq ''){$o.evKey=$evk}; if($o.dtKey -eq ''){$o.dtKey=$dtk}; if($o.seller -eq ''){$o.seller=$sel} } }   # consolida entre abas
 }
@@ -1002,11 +1024,11 @@ if($Mode -eq 'all' -or $Mode -eq 'datas'){
     # ano = 1o evento com esse dd/mm A PARTIR da compra (14/10, 09/11 e 30/11 existem em 2026 E 2027)
     $odd=[int]$Matches[1]; $omo=[int]$Matches[2]; $buyD=BrDate $r[$K_DATE]; if($buyD -eq ''){continue}
     $evk=('{0}-{1:d2}-{2:d2}' -f [int]$buyD.Substring(0,4),$omo,$odd); if($evk -lt $buyD){ $evk=('{0}-{1:d2}-{2:d2}' -f ([int]$buyD.Substring(0,4)+1),$omo,$odd) }
-    if($EV_CAL -notcontains $evk -or $evTabDates.ContainsKey($evk)){continue}
+    if($EV_CAL -notcontains $evk){continue}   # eventos 2027: kiwify paga que o comercial AINDA nao lancou na aba tambem ocupa vaga (as 2 bases); quem ja esta na planilha (e-mail ou nome) nao repete
     $em=(Norm $r[$K_EMAIL]).ToLower(); if($em -notmatch '@' -or $vendaExclE.ContainsKey($em) -or $personEv.Contains($em)){continue}
     $nk=NameKey $r[$K_NOME]; if($nk -match ' ' -and ($vendaExclN.ContainsKey($nk) -or $manNames.ContainsKey($nk))){continue}
     $personEv[$em]=[pscustomobject]@{dk=$evk;rev=(MoneyKiwify $r[$K_REV]);guest=$false;nome=(Norm $r[$K_NOME])}; $kiwPend++ } }
-  Write-Host ("DATAS: {0} vagas de eventos sem aba no controle vieram da kiwify (Oferta)" -f $kiwPend)
+  Write-Host ("DATAS: {0} vagas 2027 so na kiwify (ainda nao lancadas na planilha do comercial)" -f $kiwPend)
   # faixa de faturamento de cada COMPRADORA (aba Consolidado: "Perfil de faturamento das compradoras" por evento).
   # Ultima resposta do Typeform; quem nao tem, a do Forms. Chaves ASCII (rotulos ficam no app.js). Convidada fica fora.
   function FatKey($s){ $f=((Deaccent (Norm $s)) -replace '[_\s]+',' ').Trim(); if($f -eq ''){ return '' }
