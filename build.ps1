@@ -323,7 +323,7 @@ foreach($vg in $VENDAS_GIDS){
     if($hG -ge 0 -and $hG -lt $row.Count -and (Norm $row[$hG]) -match $reEvDate){ $evk=(EvKeyDM ([int]$Matches[1]) ([int]$Matches[2]) ([int]$Matches[3])); if($hG+1 -lt $row.Count){ $sel=Norm $row[$hG+1] } }
     if($evk -eq '' -and $vg -notlike '27_*'){ for($ci=0;$ci -lt $row.Count;$ci++){ $c=Norm $row[$ci]; if($c -match $reEvDate){ $evk=(EvKeyDM ([int]$Matches[1]) ([int]$Matches[2]) ([int]$Matches[3])); if($ci+1 -lt $row.Count){ $sel=Norm $row[$ci+1] }; break } } }
     if($evk -eq ''){ $evk=$tabEv }
-    elseif($vg -like '27_*' -and $tabEv -ne '' -and $evk -lt $tabEv){ $evk=$tabEv }   # planilha 2027: col G com data ANTERIOR a da aba = remarcada e a col G ficou velha -> vale a aba                   # fallback: data do evento da propria aba
+    # REGRA DO ERICK (08/12/2026): a DATA COCKTAIL que o comercial preenche (col G) e SEMPRE a certa, mesmo se diferente da aba                   # fallback: data do evento da propria aba
     elseif($evDiscovered -and $tabEv -ne '' -and -not $evTabDates.ContainsKey($evk)){ $evk=$tabEv }   # col G com data que NAO tem aba (typo, ex. 08/04 na aba 7 Abril; data da compra no lugar do evento) -> evento da propria aba
     $manEvByEmail[$e]=[pscustomobject]@{ev=$evk;val=$val;guest=$isGuest;nome=$nome}   # col G p/ Datas — ULTIMA aba vence (reschedule mais recente)
     if($isGuest){ continue }                         # convidada: so a vaga, nunca venda
