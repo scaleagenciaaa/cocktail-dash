@@ -63,11 +63,11 @@ function metrics(a){
   };
 }
 // Qualificação real: das MQL que o comercial já avaliou, quantas ele confirmou. Quem ainda não foi avaliada fica fora da conta.
-// Custo MQL real = custo MQL ÷ taxa real: não infla enquanto só parte da base foi avaliada e fica igual a gasto ÷ confirmadas quando todas forem.
+// Custo MQL real = investimento ÷ MQL reais (confirmadas pelo comercial). Regra do Erick (09/12/2026): enquanto faltar avaliar, o custo fica mais alto e cai conforme o comercial confirma.
 function realM(m){ const ok=m.rok||0, no=m.rno||0, ev=ok+no, rate=ev>0?ok/ev*100:null;
-  return {ok,no,ev,rate,cost:(rate>0&&m.qlf>0)?m.spend/m.qlf/(rate/100):null}; }
+  return {ok,no,ev,rate,cost:(ok>0&&m.spend>0)?m.spend/ok:null}; }
 function realPct(m){ const x=realM(m); return x.ev ? `<span title="${int(x.ok)} confirmadas de ${int(x.ev)} avaliadas · ${int(m.qlf)} MQL no total">${pct(x.rate)}</span>` : '<span title="nenhuma avaliada ainda">—</span>'; }
-function realCost(m){ const x=realM(m); return x.cost!=null ? `<span title="custo MQL ÷ taxa real">${money(x.cost)}</span>` : '—'; }
+function realCost(m){ const x=realM(m); return x.cost!=null ? `<span title="investimento ÷ MQL reais confirmadas">${money(x.cost)}</span>` : '—'; }
 function groupGrain(start,end,level){
   const map=new Map();
   for(const r of D.grain){
@@ -494,7 +494,7 @@ const TREE_COLS=[
   {k:'cplqlf',l:'CPL QLF',b:'lo',v:m=>m.qlf>0?m.spend/m.qlf:null},
   {k:'rok',l:'QLF real',b:'hi',v:m=>m.rok,t:'Confirmadas pelo comercial na aba Qualificação Comercial'},
   {k:'txreal',l:'% real',b:'hi',v:m=>realM(m).rate,t:'Confirmadas ÷ avaliadas pelo comercial'},
-  {k:'cplreal',l:'CPL QLF real',b:'lo',v:m=>realM(m).cost,t:'CPL QLF ÷ taxa real'},
+  {k:'cplreal',l:'CPL QLF real',b:'lo',v:m=>realM(m).cost,t:'Investimento ÷ QLF reais confirmadas'},
   {k:'ag',l:'📅 Agendadas',b:'hi',v:m=>m.ag,t:'Reuniões agendadas na Clint, pelo dia do agendamento, na campanha/conjunto/anúncio de origem da lead'},
   {k:'cpag',l:'Custo/agend.',b:'lo',v:m=>m.ag>0?m.spend/m.ag:null,t:'Gasto ÷ reuniões agendadas'},
   {k:'agconv',l:'🤝 Conv. reunião',b:'hi',v:m=>m.ag>0?m.agw/m.ag*100:null,t:'Reuniões agendadas que viraram venda (negócio ganho na Clint) ÷ reuniões agendadas'},
@@ -1767,7 +1767,7 @@ function renderDaily(){
     cpr=mm('cpr',r=>r.cpr!=null),ag=mm('ag'),cag=mm('cpag',r=>r.ag>0&&r.spend>0),agr=mm('agr',r=>r.rok>0),vag=mm('vag',r=>r.ag>0);
   const cell=(ok,v,rng,mode,fmt)=>ok?`<td style="${heat(v,rng[0],rng[1],mode)}">${fmt(v)}</td>`:'<td>—</td>';
   document.querySelector('#dailyTable thead').innerHTML=
-    '<tr><th>Dia</th><th>Investimento</th><th>CPM</th><th>CPC</th><th>Connect Rate</th><th>Conv. de página</th><th>Leads</th><th>CPL</th><th>QLF</th><th>CPL QLF</th><th>% QLF</th><th title="Confirmadas pelo comercial na aba Qualificação Comercial">QLF real</th><th title="Confirmadas ÷ avaliadas pelo comercial">% real</th><th title="Custo MQL ÷ taxa real (mesma conta do card)">Custo MQL real</th><th title="Reuniões agendadas na Clint (dia do agendamento) · quantas delas viraram venda">Agendamentos</th><th title="Investimento do dia ÷ agendamentos do dia">Custo/agend.</th><th title="Agendamentos ÷ MQL real do dia">% agend. s/ MQL real</th><th title="Reuniões agendadas no dia que viraram venda ÷ agendamentos do dia">🤝 Conv. reunião</th><th>Vendas</th><th>CTR</th></tr>';
+    '<tr><th>Dia</th><th>Investimento</th><th>CPM</th><th>CPC</th><th>Connect Rate</th><th>Conv. de página</th><th>Leads</th><th>CPL</th><th>QLF</th><th>CPL QLF</th><th>% QLF</th><th title="Confirmadas pelo comercial na aba Qualificação Comercial">QLF real</th><th title="Confirmadas ÷ avaliadas pelo comercial">% real</th><th title="Investimento do dia ÷ MQL reais confirmadas">Custo MQL real</th><th title="Reuniões agendadas na Clint (dia do agendamento) · quantas delas viraram venda">Agendamentos</th><th title="Investimento do dia ÷ agendamentos do dia">Custo/agend.</th><th title="Agendamentos ÷ MQL real do dia">% agend. s/ MQL real</th><th title="Reuniões agendadas no dia que viraram venda ÷ agendamentos do dia">🤝 Conv. reunião</th><th>Vendas</th><th>CTR</th></tr>';
   document.querySelector('#dailyTable tbody').innerHTML = rows.length ? rows.map(r=>`<tr>
     <td>${r.date.slice(8,10)}/${r.date.slice(5,7)}</td>
     <td style="${heat(r.spend,sp[0],sp[1],'vol')}">${money(r.spend)}</td>
@@ -2055,7 +2055,7 @@ function qlLive(){ const el=document.getElementById('qlLive'); if(!el) return; c
 function renderQual(){ const pq=document.getElementById('pageQual'); if(!pq||pq.hidden) return; qlApply(); qlRenderStats(); qlRenderList(); }
 function qlRenderStats(){ qlRenderHero(); qlRenderRank(); qlRenderDay(); qlRenderWhy(); }
 function qlRenderHero(){ const el=document.getElementById('qlHero'); if(!el) return;
-  const a=qlAgg(qlPeriod()), m=sumDaily(state.start,state.end), custo=a.qlf>0?m.spend/a.qlf:null, real=(a.rate>0&&custo!=null)?custo/(a.rate/100):null;
+  const a=qlAgg(qlPeriod()), m=sumDaily(state.start,state.end), custo=a.qlf>0?m.spend/a.qlf:null, real=(a.ok>0&&m.spend>0)?m.spend/a.ok:null;
   const R=62, C=2*Math.PI*R, dash=(a.rate/100*C).toFixed(1);
   const frase=a.ev ? `De cada 100 leads que o comercial já avaliou neste período, <b>${Math.round(a.rate)}</b> ${Math.round(a.rate)===1?'era':'eram'} mesmo qualificadas.` : 'Ainda sem avaliações neste período. A taxa começa a mexer na primeira lead que o comercial marcar.';
   const tile=(v,l,cl)=>`<div class="ql-tile ${cl||''}"><b>${v}</b><span>${l}</span></div>`;
@@ -2072,7 +2072,7 @@ function qlGroups(){ const lvl=QL.lvl, keyOf=(c,s,d)=>(lvl===0?c:(lvl===1?c+'\u0
   for(const r of qlPeriod()){ const k=keyOf(r.camp,r.adset,r.ad); let o=g.get(k); if(!o){ o={camp:r.camp,adset:r.adset,ad:r.ad,qlf:0,ok:0,no:0,spend:0}; g.set(k,o); }
     o.qlf++; const s=qlStatus(r.id); if(s>0) o.ok++; else if(s<0) o.no++; }
   for(const r of D.grain){ if(r.date<state.start||r.date>state.end||!r.spend) continue; const o=g.get(keyOf(r.campaign,r.adset,r.ad)); if(o) o.spend+=r.spend; }
-  return [...g.values()].map(o=>{ o.ev=o.ok+o.no; o.pend=o.qlf-o.ev; o.rate=o.ev?o.ok/o.ev*100:null; o.custo=o.qlf&&o.spend?o.spend/o.qlf:null; o.real=(o.rate>0&&o.custo!=null)?o.custo/(o.rate/100):null;
+  return [...g.values()].map(o=>{ o.ev=o.ok+o.no; o.pend=o.qlf-o.ev; o.rate=o.ev?o.ok/o.ev*100:null; o.custo=o.qlf&&o.spend?o.spend/o.qlf:null; o.real=(o.ok>0&&o.spend)?o.spend/o.ok:null;
     o.name=lvl===0?qlCamp(o.camp):pretty(lvl===1?o.adset:o.ad); o.ctx=lvl===0?pretty(o.camp):(lvl===1?qlCamp(o.camp):`${qlCamp(o.camp)} › ${pretty(o.adset)}`); return o; }); }
 const QL_COLS=[{k:'ok',l:'✓ Reais',hi:1},{k:'no',l:'✗ Não',hi:0},{k:'pend',l:'Faltam',hi:1},{k:'qlf',l:'MQL',hi:1},{k:'rate',l:'% real',hi:1},{k:'custo',l:'Custo MQL',hi:0},{k:'real',l:'Custo MQL real',hi:0}];
 function qlRenderRank(){ const elT=document.getElementById('qlRank'), elH=document.getElementById('qlHl'); if(!elT) return;
