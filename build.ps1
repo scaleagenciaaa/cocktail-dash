@@ -295,7 +295,7 @@ $reMoney='^\d{1,3}(\.\d{3})*,\d{2}$'; $reEvDate='^(\d{1,2})/(\d{1,2})/(\d{2,4})$
 $kiwPaidEmails=@{}; $kiwNames=@{}
 foreach($r in $kd){ if((Norm $r[$K_STAT]) -ne 'paid'){continue}; $e=(Norm $r[$K_EMAIL]).ToLower(); if($e -match '@'){ $kiwPaidEmails[$e]=1 }
   $nk=NameKey $r[$K_NOME]; if($nk -match ' '){ $kiwNames[$nk]=1 } }   # nomes p/ pegar a mesma pessoa com e-mail digitado diferente (typo)
-$manualByEmail=[ordered]@{}; $manEvByEmail=[ordered]@{}   # manEvByEmail = col G (DATA COCKTAIL) por pessoa, AUTORITATIVO p/ a aba Datas (inclui kiwify remanejadas)
+$manualByEmail=[ordered]@{}; $manEvByEmail=[ordered]@{}; $sheetSellerByEmail=@{}   # vendedora da planilha do comercial por e-mail (fallback qdo a Kiwify vem sem "Tracking src")   # manEvByEmail = col G (DATA COCKTAIL) por pessoa, AUTORITATIVO p/ a aba Datas (inclui kiwify remanejadas)
 foreach($vg in $VENDAS_GIDS){
   $vc=Join-Path $dataDir "venda_$vg.csv"
   $srcId=$VENDAS_ID; if($VENDAS_SRC.ContainsKey($vg)){ $srcId=$VENDAS_SRC[$vg] }; $realGid=($vg -replace '^27_','')
@@ -326,6 +326,7 @@ foreach($vg in $VENDAS_GIDS){
     # REGRA DO ERICK (08/12/2026): a DATA COCKTAIL que o comercial preenche (col G) e SEMPRE a certa, mesmo se diferente da aba                   # fallback: data do evento da propria aba
     elseif($evDiscovered -and $tabEv -ne '' -and -not $evTabDates.ContainsKey($evk)){ $evk=$tabEv }   # col G com data que NAO tem aba (typo, ex. 08/04 na aba 7 Abril; data da compra no lugar do evento) -> evento da propria aba
     $manEvByEmail[$e]=[pscustomobject]@{ev=$evk;val=$val;guest=$isGuest;nome=$nome}   # col G p/ Datas — ULTIMA aba vence (reschedule mais recente)
+    if($sel -ne '' -and $e -match '@'){ $sheetSellerByEmail[$e]=$sel }   # ULTIMA aba vence
     if($isGuest){ continue }                         # convidada: so a vaga, nunca venda
     if($kiwPaidEmails.ContainsKey($e)){ continue }   # FUNIL: so nao-kiwify por e-mail
     $nk=NameKey $nome; if($nk -match ' ' -and $kiwNames.ContainsKey($nk)){ continue }   # ...E nao-kiwify por NOME (mesma pessoa c/ e-mail digitado diferente/typo) -> nao duplica a venda no funil/ROAS
@@ -357,7 +358,7 @@ function TitleName($s){ $s=Norm $s; if($s -eq ''){return ''}
   return (($s -split '\s+') | ForEach-Object { if($_.Length -gt 0){ $_.Substring(0,1).ToUpper()+$_.Substring(1).ToLower() } }) -join ' ' }
 # grafias diferentes da MESMA vendedora (corrige typo na fonte). Extensivel.
 # ⚠️ Mayra e Mayara sao pessoas DIFERENTES — nao fundir. "Mayara Leonel" (planilha nova) = "Mayara" (kiwify).
-$SELLER_ALIAS=@{ 'Evelyn'='Evellyn'; 'Evelly'='Evellyn'; 'Mayara Leonel'='Mayara' }
+$SELLER_ALIAS=@{ 'Evelyn'='Evellyn'; 'Evelly'='Evellyn'; 'Mayara Leonel'='Mayara'; 'Mayara Leoenel'='Mayara'; 'Mayra 1'='Mayra'; 'Sabrina1'='Sabrina'; 'Sabrina 1'='Sabrina' }
 # faixas de faturamento (menor -> maior) p/ ver a composicao por vendedora (neutro)
 $FAT6=@('Menos de R$ 5 mil','Entre R$ 5 mil e R$ 10 mil','Entre R$ 10 mil e R$ 50 mil','Entre R$ 50 mil e R$ 100 mil','Entre R$ 100 mil e R$ 200 mil','Acima de 200 mil')
 # primeiro contato (data + faturamento) por e-mail — p/ tempo de fechamento e perfil por vendedora
@@ -368,7 +369,8 @@ $sellers=@{}
 foreach($r in $kd){ if((Norm $r[$K_STAT]) -ne 'paid'){continue}
   $em=(Norm $r[$K_EMAIL]).ToLower(); if($vendaExclE.ContainsKey($em)){continue}; $nk=NameKey $r[$K_NOME]; if($nk -match ' ' -and $vendaExclN.ContainsKey($nk)){continue}   # cancelado sai
   $d=BrDate $r[$K_DATE]; if($d -eq ''){continue}
-  $sv=TitleName $r[$K_SRC]; if($SELLER_ALIAS.ContainsKey($sv)){ $sv=$SELLER_ALIAS[$sv] }; if($sv -eq ''){$sv='SEM_VENDEDORA'}
+  $sv=TitleName $r[$K_SRC]; if($sv -eq '' -and $sheetSellerByEmail.ContainsKey($em)){ $sv=TitleName $sheetSellerByEmail[$em] }   # Kiwify sem tag -> vendedora da planilha do comercial (09/12/2026: venda da Raquel caiu como SEM_VENDEDORA)
+  if($SELLER_ALIAS.ContainsKey($sv)){ $sv=$SELLER_ALIAS[$sv] }; if($sv -eq ''){$sv='SEM_VENDEDORA'}
   $key="$d`u$sv"; if(-not $sellers.ContainsKey($key)){ $sellers[$key]=[pscustomobject]@{date=$d;seller=$sv;sales=0;revenue=0.0;daysSum=0;daysN=0;days=@();fat=@(0,0,0,0,0,0)} }
   $o=$sellers[$key]; $o.sales++; $o.revenue += (MoneyKiwify $r[$K_REV])
   $e=(Norm $r[$K_EMAIL]).ToLower()
