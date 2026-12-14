@@ -2231,3 +2231,18 @@ function init(){
   else if(hash.includes('saude')||hash==='#sd'){ document.querySelector('.pagebtn[data-page="sd"]').click(); }
 }
 init();
+
+// ---- AVISOS DE VENDA (14/12/2026): desde D.sheetOnlyFrom a venda vem SO da planilha do comercial.
+// Kiwify paga que nao esta na planilha e data de compra invalida aparecem aqui p/ conferir — NAO contam como venda.
+function renderVendaAvisos(){
+  const el=document.getElementById('vendaAvisos'); if(!el) return;
+  const av=arr(D.vendaAvisos), br=s=>s&&/^\d{4}-\d\d-\d\d$/.test(s)?s.slice(8,10)+'/'+s.slice(5,7)+'/'+s.slice(0,4):(s||'—');
+  const msgs=av.map(a=> a.k==='kiw'
+    ? `<b>${esc(a.ini)}</b> pagou na Kiwify em <b>${br(a.d)}</b>${a.ev?` (${esc(a.ev)})`:''}, ${money(a.v)}${a.sel?`, vendedora ${esc(a.sel)}`:''} — <b>não está na planilha do comercial</b>. Não conta como venda até ser lançada.`
+    : `<b>${esc(a.ini)}</b> (Cocktail ${br(a.ev)}${a.sel?`, ${esc(a.sel)}`:''}): <b>DT COMPRA inválida</b> na planilha (“${esc(a.d||'vazia')}”). A vaga conta, mas a venda fica fora do funil até corrigir a data.`);
+  el.hidden=!msgs.length;
+  el.innerHTML = msgs.length ? `<div class="chart-title">🔎 Vendas pra conferir na planilha do comercial</div>
+    <div class="micro-note">Desde ${br(D.sheetOnlyFrom)} as vendas da dash vêm só da planilha do comercial. Isto é só conferência — corrigindo na planilha, some na próxima atualização.</div>
+    <ul class="ap-iss">${msgs.map(m=>`<li>${m}</li>`).join('')}</ul>` : '';
+}
+try{ renderVendaAvisos(); }catch(e){ console.warn('avisos venda',e); }

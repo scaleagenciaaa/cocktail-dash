@@ -275,6 +275,15 @@ try{   # (b) aba "cancelado" (gid 803943340): exclui por e-mail E nome
 }catch{}
 $vendaRed=$vendaExclE   # compat: o parse manual usa $vendaRed p/ pular
 Write-Host ("VENDAS: {0} abas | {1} e-mails + {2} nomes excluidos (vermelho+cancelado)" -f $VENDAS_GIDS.Count,$vendaExclE.Count,$vendaExclN.Count)
+# REGRA DO ERICK (14/12/2026): a partir de $SHEET_ONLY_FROM a VENDA vem SO da planilha do comercial (2026 + 2027).
+# Kiwify deixou de somar venda (duplicava qdo o e-mail diferia: Anna Clara "Emailclara_..."; nao via GetNet; nome de
+# empresa no lugar da pessoa). Kiwify paga que NAO esta na planilha vira AVISO na dash ($vendaAvisos), nunca venda.
+# Antes do corte segue a regra antiga (kiwify + extras da planilha) p/ nao reescrever meses ja reportados.
+$SHEET_ONLY_FROM='2026-12-01'
+$kdAll=$kd; $kdKeep=New-Object System.Collections.Generic.List[object]
+foreach($r in $kdAll){ if((Norm $r[$K_STAT]) -eq 'paid' -and (BrDate $r[$K_DATE]) -ge $SHEET_ONLY_FROM){ continue }; $kdKeep.Add($r) }
+$kd=$kdKeep.ToArray()
+Write-Host ("VENDAS: kiwify so ate {0} ({1} linhas pagas depois do corte viram so conferencia)" -f $SHEET_ONLY_FROM,($kdAll.Count-$kd.Count))
 # vendas kiwify -> daily (por dia), PULANDO cancelados (por e-mail e nome)
 foreach($r in $kd){ if((Norm $r[$K_STAT]) -ne 'paid'){continue}; $em=(Norm $r[$K_EMAIL]).ToLower()
   if($vendaExclE.ContainsKey($em)){continue}; $nk=NameKey $r[$K_NOME]; if($nk -match ' ' -and $vendaExclN.ContainsKey($nk)){continue}
@@ -295,6 +304,8 @@ $reMoney='^\d{1,3}(\.\d{3})*,\d{2}$'; $reEvDate='^(\d{1,2})/(\d{1,2})/(\d{2,4})$
 $kiwPaidEmails=@{}; $kiwNames=@{}
 foreach($r in $kd){ if((Norm $r[$K_STAT]) -ne 'paid'){continue}; $e=(Norm $r[$K_EMAIL]).ToLower(); if($e -match '@'){ $kiwPaidEmails[$e]=1 }
   $nk=NameKey $r[$K_NOME]; if($nk -match ' '){ $kiwNames[$nk]=1 } }   # nomes p/ pegar a mesma pessoa com e-mail digitado diferente (typo)
+function Initials($s){ $p=@((Norm $s) -replace '\(.*?\)','' -split '\s+' | Where-Object { $_ -match '^\w' }); if($p.Count -eq 0){return '?'}; return ((@($p | ForEach-Object { $_.Substring(0,1).ToUpper() }) | Select-Object -First 3) -join '.')+'.' }   # sem PII: so iniciais
+$todayKey=(Get-Date).ToUniversalTime().AddHours(-3).ToString('yyyy-MM-dd'); $sheetDateIssues=@()
 $manualByEmail=[ordered]@{}; $manEvByEmail=[ordered]@{}; $sheetSellerByEmail=@{}   # vendedora da planilha do comercial por e-mail (fallback qdo a Kiwify vem sem "Tracking src")   # manEvByEmail = col G (DATA COCKTAIL) por pessoa, AUTORITATIVO p/ a aba Datas (inclui kiwify remanejadas)
 foreach($vg in $VENDAS_GIDS){
   $vc=Join-Path $dataDir "venda_$vg.csv"
@@ -328,11 +339,14 @@ foreach($vg in $VENDAS_GIDS){
     $manEvByEmail[$e]=[pscustomobject]@{ev=$evk;val=$val;guest=$isGuest;nome=$nome}   # col G p/ Datas — ULTIMA aba vence (reschedule mais recente)
     if($sel -ne '' -and $e -match '@'){ $sheetSellerByEmail[$e]=$sel }   # ULTIMA aba vence
     if($isGuest){ continue }                         # convidada: so a vaga, nunca venda
-    if($kiwPaidEmails.ContainsKey($e)){ continue }   # FUNIL: so nao-kiwify por e-mail
-    $nk=NameKey $nome; if($nk -match ' ' -and $kiwNames.ContainsKey($nk)){ continue }   # ...E nao-kiwify por NOME (mesma pessoa c/ e-mail digitado diferente/typo) -> nao duplica a venda no funil/ROAS
     $dtk=''
     if($hB -ge 0 -and $hB -lt $row.Count -and (Norm $row[$hB]) -match '^(\d{1,2})/(\d{1,2})/(\d{4})'){ $dtk=('{0}-{1:d2}-{2:d2}' -f [int]$Matches[3],[int]$Matches[2],[int]$Matches[1]) }
     if($dtk -eq '') { foreach($cell in $row){ $c=Norm $cell; if($c -match $reBuyDate){ $bmo=[int]$Matches[2]; $bdd=[int]$Matches[1]; $by=2026; if($evk -match '^(\d{4})-(\d\d)'){ $by=[int]$Matches[1]; if($bmo -gt [int]$Matches[2]){ $by-- } }; if($bmo -ge 1 -and $bmo -le 12){ $dtk=('{0}-{1:d2}-{2:d2}' -f $by,$bmo,$bdd) }; break } } }   # ano da compra = ano do evento (compra em mes depois do evento = ano anterior)
+    if($evk -ge $SHEET_ONLY_FROM -and ($dtk -lt '2026-01-01' -or $dtk -gt $todayKey)){ $sheetDateIssues += [pscustomobject]@{k='data';d=$dtk;ev=$evk;v=$val;sel=$sel;ini=(Initials $nome)} }   # DT COMPRA invalida (ex. 18/11/1026) -> aviso
+    $sheetOnly=($dtk -ge $SHEET_ONLY_FROM -or (($dtk -lt '2026-01-01' -or $dtk -gt $todayKey) -and $evk -ge $SHEET_ONLY_FROM))
+    if(-not $sheetOnly){
+      if($kiwPaidEmails.ContainsKey($e)){ continue }   # FUNIL (antes do corte): so nao-kiwify por e-mail
+      $nk=NameKey $nome; if($nk -match ' ' -and $kiwNames.ContainsKey($nk)){ continue } }   # ...E nao-kiwify por NOME (mesma pessoa c/ e-mail digitado diferente/typo) -> nao duplica a venda no funil/ROAS
     if(-not $manualByEmail.Contains($e)){ $manualByEmail[$e]=[pscustomobject]@{email=$e;valor=$val;dtKey=$dtk;evKey=$evk;seller=$sel} }
     else{ $o=$manualByEmail[$e]; if($o.evKey -eq ''){$o.evKey=$evk}; if($o.dtKey -eq ''){$o.dtKey=$dtk}; if($o.seller -eq ''){$o.seller=$sel} } }   # consolida entre abas
 }
@@ -340,6 +354,16 @@ foreach($vg in $VENDAS_GIDS){
 foreach($fe in $VENDA_EVFIX.Keys){ $fk=($fe -replace [char]0x200b,'').Trim().ToLower()
   if($manEvByEmail.Contains($fk)){ $manEvByEmail[$fk].ev=$VENDA_EVFIX[$fe] } else { $manEvByEmail[$fk]=[pscustomobject]@{ev=$VENDA_EVFIX[$fe];val=4997.0} } }
 $manualExtras=@($manualByEmail.Values)   # 1 registro por pessoa (fora da kiwify), com evento + compra + vendedora
+# AVISOS (14/12/2026): Kiwify paga desde o corte que NAO esta na planilha do comercial (por e-mail nem por nome) + DT COMPRA invalida na planilha
+$vendaAvisos=@(); $kOf=HdrIndex $kh 'Oferta'; $sheetNames=@{}; foreach($m in $manEvByEmail.Values){ $nk=(NameKey (([string]$m.nome) -replace '\(.*?\)','')).Trim(); if($nk -match ' '){ $sheetNames[$nk]=1 } }
+foreach($r in $kdAll){ if((Norm $r[$K_STAT]) -ne 'paid'){continue}; $d=BrDate $r[$K_DATE]; if($d -lt $SHEET_ONLY_FROM){continue}
+  $em=(Norm $r[$K_EMAIL]).ToLower(); $nk=(NameKey ((Norm $r[$K_NOME]) -replace '\(.*?\)','')).Trim()
+  if($vendaExclE.ContainsKey($em) -or ($nk -match ' ' -and $vendaExclN.ContainsKey($nk))){continue}
+  if($manEvByEmail.Contains($em) -or ($nk -match ' ' -and $sheetNames.ContainsKey($nk))){continue}
+  $of=''; if($kOf -ge 0){ $of=Norm $r[$kOf] }
+  $vendaAvisos += [pscustomobject]@{k='kiw';d=$d;ev=$of;v=[math]::Round((MoneyKiwify $r[$K_REV]),2);sel=(Norm $r[$K_SRC]);ini=(Initials $r[$K_NOME])} }
+foreach($x in $sheetDateIssues){ $vendaAvisos += [pscustomobject]@{k='data';d=[string]$x.d;ev=[string]$x.ev;v=[math]::Round([double]$x.v,2);sel=[string]$x.sel;ini=[string]$x.ini} }
+Write-Host ("AVISOS VENDA: {0} (kiwify fora da planilha + data invalida)" -f $vendaAvisos.Count)
 # funil = so compras com data valida a partir de agosto (mesma regra de antes)
 $extras=@()
 foreach($m in $manualExtras){ if($m.dtKey -ne '' -and $m.dtKey -ge $VENDAS_FROM){ $extras += [pscustomobject]@{date=$m.dtKey;email=$m.email;valor=$m.valor;seller=$m.seller} } }
@@ -1136,7 +1160,7 @@ if($Mode -eq 'all' -or $Mode -eq 'traffic'){
     generatedAt=$nowIso; generatedAtBR=$nowBR; taxMultiplier=$TAX
     qualification='Faturamento mensal a partir de R$ 100 mil (exceto CLT)'
     dateMin=$dates[0]; dateMax=$dates[-1]; buyersTotal=$paidCount; buyersMatched=$matchedBuyers
-    daily=$dailyArr; grain=$grainArr; sellers=$sellersArr })
+    daily=$dailyArr; grain=$grainArr; sellers=$sellersArr; sheetOnlyFrom=$SHEET_ONLY_FROM; vendaAvisos=@($vendaAvisos) })
 }
 if($Mode -eq 'all' -or $Mode -eq 'objections'){
   WriteJs 'data-obj.js' 'DASH_OBJ' ([pscustomobject]@{
