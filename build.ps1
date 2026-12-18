@@ -300,7 +300,7 @@ foreach($r in $kd){ if((Norm $r[$K_STAT]) -ne 'paid'){continue}; $em=(Norm $r[$K
 # linha, colunas deslocadas). Detecta por padrao: e-mail = celula com @; valor = celula R$ BR; data do
 # EVENTO = celula dd/mm/AAAA (com ano); data da COMPRA = celula dd/mm (sem ano). Linhas de titulo/
 # cabecalho caem fora sozinhas (nao tem @ nem valor). Consolida por e-mail entre abas (preenche o que faltar).
-$reMoney='^\d{1,3}(\.\d{3})*,\d{2}$'; $reEvDate='^(\d{1,2})/(\d{1,2})/(\d{2,4})$'; $reBuyDate='^(\d{1,2})/(\d{1,2})$'
+$reMoney='^(\d{1,3}(\.\d{3})*|\d+),\d{2}$'; $reEvDate='^(\d{1,2})/(\d{1,2})/(\d{2,4})$'; $reBuyDate='^(\d{1,2})/(\d{1,2})$'
 $kiwPaidEmails=@{}; $kiwNames=@{}
 foreach($r in $kd){ if((Norm $r[$K_STAT]) -ne 'paid'){continue}; $e=(Norm $r[$K_EMAIL]).ToLower(); if($e -match '@'){ $kiwPaidEmails[$e]=1 }
   $nk=NameKey $r[$K_NOME]; if($nk -match ' '){ $kiwNames[$nk]=1 } }   # nomes p/ pegar a mesma pessoa com e-mail digitado diferente (typo)
