@@ -77,6 +77,15 @@ function Read-Csv($path){
 function Norm($s){ if($null -eq $s){return ''}; return ($s -replace [char]0x200b,'').Trim() }
 # qualificado = tem faturamento informado, NAO e CLT, e faturamento NAO esta nas faixas <100k
 function IsQual($fat,$voce){ $f=Norm $fat; $v=Norm $voce; if($f -eq ''){return $false}; if($v -eq 'CLT'){return $false}; if($script:LOW_FAT -contains $f){return $false}; return $true }
+# 21/12/2026: o Typeform trocou o faturamento MENSAL pelo ANUAL (18/12 16:24). Leads novos vem com o mensal vazio e o anual
+# na coluna nova do fim da aba (AW "Qual e o seu faturamento anual?"). Regra do anual = igual ao pixel LeadQualificado:
+# qualificada a partir de R$ 2 milhoes/ano (faixas "Ate ..." e "De R$ 1 milhao a R$ 2 milhoes" ficam fora), exceto CLT.
+function IsQualAnualTF($fat,$voce){ $t=(Deaccent (Norm $fat)).ToLower(); if($t -eq ''){return $false}; if((Norm $voce) -eq 'CLT'){return $false}
+  if($t -match '^ate\b'){return $false}; $m=[regex]::Match($t,'\d+'); if(-not $m.Success){return $false}; return ([int]$m.Value -ge 2) }
+function IsQualRow($row){ $m=''; if($script:L_FAT -ge 0 -and $row.Count -gt $script:L_FAT){ $m=Norm $row[$script:L_FAT] }
+  if($m -ne ''){ return (IsQual $m $row[$script:L_VOCE]) }
+  if($script:L_ANUAL -ge 0 -and $row.Count -gt $script:L_ANUAL){ return (IsQualAnualTF $row[$script:L_ANUAL] $row[$script:L_VOCE]) }
+  return $false }
 function MoneyBR($s){ $s=Norm $s; if($s -eq ''){return 0.0}; return [double]($s -replace '\.','' -replace ',','.') }
 # Kiwify revenue column is mixed: some rows "6201.66" (reais w/ decimal), some "620166" (integer cents)
 function MoneyKiwify($s){ $s=Norm $s; if($s -eq ''){return 0.0}
@@ -159,9 +168,11 @@ foreach($r in $qd){ $cutRow=$false
   if($cutRow){ $qdCut++; $qdCutSpend+=(MoneyBR $r[$Q_SPEND]) } else { $qdKeep.Add($r) } }
 $qd=$qdKeep; Write-Host ("GASTO EXCLUIDO: {0} linhas de query, R$ {1:N2} sem imposto" -f $qdCut,$qdCutSpend)
 
-$L_EMAIL=HdrLike $lh '*melhor E-mail*'; $L_FAT=HdrLike $lh '*faturamento mensal*'
+$L_EMAIL=HdrLike $lh '*melhor E-mail*'; $L_FAT=HdrLike $lh '*faturamento mensal*'; $L_ANUAL=HdrLike $lh "*faturamento anual*"
 $L_DATE=HdrIndex $lh 'Data Formatada'; $L_CAMP=HdrIndex $lh 'utm_campaign'; $L_SET=HdrIndex $lh 'utm_medium'
 $L_CONT=HdrIndex $lh 'utm_content'; $L_SRC=HdrIndex $lh 'utm_source'; $L_DESAFIO=HdrLike $lh '*principal desafio*'
+# respostas de TESTE do formulario (21/12/2026: teste das faixas de faturamento, utm_campaign TESTE-CLAUDE) ficam fora de tudo
+$ld=@($ld | Where-Object { (Norm $_[$L_CAMP]) -notlike 'TESTE-CLAUDE*' })
 
 $K_STAT=HdrIndex $kh 'Status'; $K_EMAIL=HdrIndex $kh 'Email'; $K_DATE=HdrIndex $kh 'Data Simplificada'
 $K_REV=HdrLike $kh 'Total com acr*'; $K_SRC=HdrIndex $kh 'Tracking src'   # vendedora (comercial)
@@ -194,7 +205,7 @@ foreach($r in $qd){ $d=Norm $r[$Q_DAY]; if($d -notmatch '^\d{4}-\d{2}-\d{2}$'){c
 $objLeads=@{}
 function GetObjL($d,$b){ $key="$d`u$b"; if(-not $objLeads.ContainsKey($key)){ $objLeads[$key]=[pscustomobject]@{date=$d;bucket=$b;total=0;qlf=0} }; return $objLeads[$key] }
 foreach($r in $ld){ $d=Norm $r[$L_DATE]; if($d -notmatch '^\d{4}-\d{2}-\d{2}$'){continue}
-  $isq = IsQual $r[$L_FAT] $r[$L_VOCE]
+  $isq = IsQualRow $r
   $o=GetDay $d; $o.leads++; if($isq){ $o.qlf++ }
   $ob=GetObjL $d (Bucket $r[$L_DESAFIO]); $ob.total++; if($isq){ $ob.qlf++ } }
 
@@ -433,7 +444,7 @@ foreach($r in $ld){ $d=Norm $r[$L_DATE]; if($d -notmatch '^\d{4}-\d{2}-\d{2}$'){
   $c=CleanUtm $r[$L_CAMP]; if($c -eq ''){$c='SEM_UTM'}
   $s=CleanUtm $r[$L_SET];  if($s -eq ''){$s='SEM_UTM'}
   $a=AdCode (CleanUtm $r[$L_CONT]); if($a -eq ''){$a='SEM_UTM'}
-  $o=GetGrain $d $c $s $a; $o.leads++; if(IsQual $r[$L_FAT] $r[$L_VOCE]){ $o.qlf++ } }
+  $o=GetGrain $d $c $s $a; $o.leads++; if(IsQualRow $r){ $o.qlf++ } }
 
 # ---- LEADS DO FORMS (campanhas com a tag "forms") --------------------------------
 # Planilha separada (Lead Form nativo). Como campaign_name/adset_name/ad_name sao iguais aos das
@@ -529,7 +540,7 @@ foreach($x in $extras){ $e=$x.email
 # ===================================================================
 $qVerb=@{}   # bucket -> hashtable(texto -> contagem)
 foreach($r in $ld){
-  if(-not (IsQual $r[$L_FAT] $r[$L_VOCE])){ continue }
+  if(-not (IsQualRow $r)){ continue }
   $t = Norm $r[$L_DESAFIO]
   if($t.Length -lt 3 -or $t.Length -gt 160){ continue }
   if($t -match '@' -or $t -match 'http' -or $t -match '\d{4,}'){ continue }     # sem PII (email/telefone/cpf)
@@ -914,7 +925,7 @@ $pByEmail=@{}; $pLeadRows=New-Object System.Collections.Generic.List[object]
 foreach($r in $ld){ $d=Norm $r[$L_DATE]; if($d -notmatch '^\d{4}-\d{2}-\d{2}$'){continue}
   $e=(Norm $r[$L_EMAIL]).ToLower()
   if($e -ne ''){ if(-not $pByEmail.ContainsKey($e)){ $pByEmail[$e]=New-Object System.Collections.Generic.List[object] }; $pByEmail[$e].Add($r) }
-  if(IsQual $r[$L_FAT] $r[$L_VOCE]){ $pLeadRows.Add($r) } }
+  if(IsQualRow $r){ $pLeadRows.Add($r) } }
 # perfil de UMA pessoa (todas as linhas dela no typeform): ultima resposta ate $cut ('' = sem corte, senao a
 # mais antiga); 1o contato = resposta mais antiga. Pergunta em branco na linha escolhida (ex.: as novas so
 # existem desde 23/08) -> pega de outra linha da mesma pessoa.
@@ -957,7 +968,7 @@ foreach($w in $apList){ $rs=$null
     if($null -ne $rs){ $apMatchN++ } }
   if($null -eq $rs){ continue }
   $p=PPick $rs ''
-  $isq=0; if(IsQual $p.pick[$L_FAT] $p.pick[$L_VOCE]){ $isq=1 }
+  $isq=0; if(IsQualRow $p.pick){ $isq=1 }
   $ck=0; if($kE.ContainsKey($w.email) -or ($w.key -match ' ' -and $kN.ContainsKey($w.key))){ $ck=1 }
   $pApRows.Add([pscustomobject]@{d=$w.d;b=(Bucket $p.des);q=$isq;ck=$ck;a=$p.a;des=$p.des}) }
 
@@ -1134,7 +1145,7 @@ if($Mode -eq 'all' -or $Mode -eq 'qual'){
     $qid=if($idPronto){ $idPronto } else { QualId $em }
     $line='["'+$qid+'",'+(QlIdx $script:qlDaysI $script:qlDays $dd)+','+(QlIdx $script:qlCampsI $script:qlCamps $cc)+','+(QlIdx $script:qlSetsI $script:qlSets $ss)+','+(QlIdx $script:qlAdsI $script:qlAds $aa)+','+(QlIdx $script:qlFatsI $script:qlFats $ff)+']'
     if($script:qlTotal -gt 0){ [void]$script:qlBody.Append(',') }; [void]$script:qlBody.Append($line); $script:qlTotal++ }
-  foreach($r in $ld){ $dq=Norm $r[$L_DATE]; if($dq -notmatch '^\d{4}-\d{2}-\d{2}$'){continue}; if(-not (IsQual $r[$L_FAT] $r[$L_VOCE])){continue}   # mesmas regras do loop do grain
+  foreach($r in $ld){ $dq=Norm $r[$L_DATE]; if($dq -notmatch '^\d{4}-\d{2}-\d{2}$'){continue}; if(-not (IsQualRow $r)){continue}   # mesmas regras do loop do grain
     $cq=CleanUtm $r[$L_CAMP]; if($cq -eq ''){$cq='SEM_UTM'}; $sq=CleanUtm $r[$L_SET]; if($sq -eq ''){$sq='SEM_UTM'}; $aq=AdCode (CleanUtm $r[$L_CONT]); if($aq -eq ''){$aq='SEM_UTM'}
     QlAdd (Norm $r[$L_EMAIL]).ToLower() $dq $cq $sq $aq (Norm $r[$L_FAT]) }
   foreach($r in $ffd){ $cq=Norm $r[$FF_CAMP]; if($cq -eq '' -or -not (IsFormsCamp $cq)){continue}; $dq=''; $tq=Norm $r[$FF_DATE]; if($tq -match '(\d{4})-(\d{2})-(\d{2})'){ $dq=$Matches[0].Substring(0,10) }; if($dq -eq ''){continue}
@@ -1158,7 +1169,7 @@ if($Mode -eq 'all' -or $Mode -eq 'estudo'){
 if($Mode -eq 'all' -or $Mode -eq 'traffic'){
   WriteJs 'data.js' 'DASH_DATA' ([pscustomobject]@{
     generatedAt=$nowIso; generatedAtBR=$nowBR; taxMultiplier=$TAX
-    qualification='Faturamento mensal a partir de R$ 100 mil (exceto CLT)'
+    qualification='Faturamento mensal a partir de R$ 100 mil (ate 18/12) ou anual a partir de R$ 2 milhoes (desde 18/12), exceto CLT'
     dateMin=$dates[0]; dateMax=$dates[-1]; buyersTotal=$paidCount; buyersMatched=$matchedBuyers
     daily=$dailyArr; grain=$grainArr; sellers=$sellersArr; sheetOnlyFrom=$SHEET_ONLY_FROM; vendaAvisos=@($vendaAvisos) })
 }
