@@ -488,6 +488,7 @@ Write-Host ("ESPERA: {0} leads da lista de espera ({1} qualif)" -f $esperaLeads,
 # que aparecia com gasto e 0 lead. QUALIFICACAO (regra do cliente, 24/11): faturamento ANUAL acima de R$ 1 milhao = qualificada;
 # "Ate R$ 1 milhao" = desqualificada. 1 lead por e-mail; testes (utm teste / grupocardi) fora.
 $PAGINAS_ID='1JIkigyuhaUZvR0XZA7NIOeb32R79E5KgHXKNZch6jbA'; $PAGINAS_GID='1965133706'
+$PG_2MI_DESDE='2026-12-21'
 function IsQualAnual($f){ $t=Deaccent (Norm $f); if($t -eq ''){ return $false }; if($t -match '^ate\b' -or $t -match 'menos'){ return $false }; return $true }
 $paginasById=@{}; $pgLeads=0; $pgQlf=0; $pgDup=0; $pgJaTypeform=0
 try{ $pgCsv=Join-Path $dataDir 'paginas.csv'; Get-SheetExport $PAGINAS_ID $PAGINAS_GID $pgCsv
@@ -502,14 +503,16 @@ try{ $pgCsv=Join-Path $dataDir 'paginas.csv'; Get-SheetExport $PAGINAS_ID $PAGIN
     if($pgSeen.ContainsKey($em)){ $pgDup++; continue }; $pgSeen[$em]=1
     if((Norm $r[$PG_DT]) -notmatch '^(\d{1,2})/(\d{1,2})/(\d{4})'){continue}; $pgD='{0}-{1:d2}-{2:d2}' -f $Matches[3],[int]$Matches[2],[int]$Matches[1]
     $pgC=CleanUtm $r[$PG_C]; if($pgC -eq ''){$pgC='SEM_UTM'}; $pgS=CleanUtm $r[$PG_S]; if($pgS -eq ''){$pgS='SEM_UTM'}; $pgA=AdCode (CleanUtm $r[$PG_A]); if($pgA -eq ''){$pgA='SEM_UTM'}
-    $pgQ=IsQualAnual $r[$PG_FAT]
+    # 21/12/2026 (Erick): de HOJE em diante pagina nova qualifica so a partir de R$ 2 mi/ano (mesma regra do Typeform/pixel).
+    # Dias anteriores ficam com a regra antiga (acima de R$ 1 mi) pra nao mexer no custo MQL ja reportado.
+    $pgQ=$(if($pgD -ge $PG_2MI_DESDE){ IsQualAnualTF $r[$PG_FAT] '' } else { IsQualAnual $r[$PG_FAT] })
     $o=GetDay $pgD; $o.leads++; if($pgQ){ $o.qlf++ }
     $og=GetGrain $pgD $pgC $pgS $pgA; $og.leads++; if($pgQ){ $og.qlf++ }
     if($leadByEmail.ContainsKey($em)){ $pgJaTypeform++ }
     $paginasById[(LeadId $em)]=[pscustomobject]@{campaign=$pgC;adset=$pgS;ad=$pgA;bucket='Outros';date=$pgD;fat=(Norm $r[$PG_FAT]);q=$pgQ}
     $pgLeads++; if($pgQ){ $pgQlf++ } } }
 catch{ Write-Host "::warning::PAGINAS: planilha das paginas novas falhou ($($_.Exception.Message)) -> segue sem ela" }
-Write-Host ("PAGINAS: {0} leads das paginas novas ({1} qualif >1mi/ano) | {2} repetidos fora | {3} tambem no Typeform" -f $pgLeads,$pgQlf,$pgDup,$pgJaTypeform)
+Write-Host ("PAGINAS: {0} leads das paginas novas ({1} qualif: >1mi/ano ate 20/12, >=2mi/ano desde 21/12) | {2} repetidos fora | {3} tambem no Typeform" -f $pgLeads,$pgQlf,$pgDup,$pgJaTypeform)
 function LeadDeEsperaPorEmail($em){ if($em -notmatch '@'){ return $null }; $k=LeadId $em
   if($script:esperaById.ContainsKey($k)){ return $script:esperaById[$k] }; if($script:paginasById.ContainsKey($k)){ return $script:paginasById[$k] }; return $null }
 
