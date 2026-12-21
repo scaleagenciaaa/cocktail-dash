@@ -810,6 +810,8 @@ if($Mode -eq 'all' -or $Mode -eq 'apice' -or $Mode -eq 'ascensao' -or $Mode -eq 
       $ren=$(if($d -eq '' -and $t -eq '' -and $cy -eq 2){1}else{0}); if($ren){ $apRen++ }
       $sd=ApDate (ACell $r $A_DSIN); if($sd -eq ''){ $sd=$(if($e -ne ''){$e}else{$d}) }
       $sel=ApFirst (ACell $r $A_VEND); $pf1=ACell $r $A_PF1; $pf2=ACell $r $A_PF2
+      # 21/12: Apice da Mayara com coquetel 27/10 e sinal "10/01/2026" foi FECHADO em dezembro (lancado na planilha em 15/12) -> conta em dezembro (decisao do Erick)
+      if($d -eq '2026-10-27' -and $sel -match 'Mayara' -and (ACell $r $A_DSIN) -eq '10/01/2026'){ $d='2026-12-15' }
       $venT=ACell $r $A_VENC; $ve=0; if($venT -match '(\d{1,2})'){ $ve=[int]$Matches[1] }
       if($sit -eq 'C'){ $apInativas++
         $apCanc+=[pscustomobject]@{d=$d;e=$e;v=$(if($null -ne $v){[math]::Round($v,2)}else{0});sel=$sel;cy=$cy;ren=$ren}; continue }
