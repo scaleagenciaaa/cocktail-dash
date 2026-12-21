@@ -26,7 +26,7 @@
   <nav class="pagenav">
     <button class="pagebtn active" data-page="consolidado">🧭 Consolidado</button>
     <button class="pagebtn" data-page="funnel">📊 Funil</button>
-    <button class="pagebtn" data-page="qual">✅ Qualificação Comercial</button>
+    <button class="pagebtn rl" data-page="qual" title="Estudo interno do comercial, de 01/11 até 14/12/2026">✅ Qualificação Comercial</button>
     <button class="pagebtn" data-page="sd">🩺 SD</button>
     <button class="pagebtn" data-page="datas">📅 Datas</button>
     <button class="pagebtn" data-page="obj">🧠 Objeções</button>
@@ -170,7 +170,7 @@
     <div class="card">
       <div class="tabs">
         <div class="chart-title">Otimização — Campanha › Conjunto › Anúncio</div>
-        <div class="micro-note">Clique numa <b>campanha</b> pra abrir os conjuntos, e num <b>conjunto</b> pra abrir os anúncios. CPL QLF colorido (verde = mais barato). <b>% real</b> = confirmadas ÷ avaliadas pelo comercial na aba Qualificação Comercial (— = nenhuma avaliada ainda).</div>
+        <div class="micro-note">Clique numa <b>campanha</b> pra abrir os conjuntos, e num <b>conjunto</b> pra abrir os anúncios. CPL QLF colorido (verde = mais barato). <span class="rl"><b>% real</b> = confirmadas ÷ avaliadas pelo comercial na aba Qualificação Comercial (— = nenhuma avaliada ainda; estudo até 14/12).</span></div>
       </div>
       <div class="table-scroll"><table id="optTable"><thead></thead><tbody></tbody></table></div>
     </div>
@@ -183,7 +183,7 @@
             <div class="ov-sub">Clique numa linha (ou na legenda do gráfico) para filtrar tudo só para ela · clique de novo para limpar · as tabelas continuam completas para trocar direto</div>
           </div>
           <div class="ov-ctrl"><span class="ov-lab">Linhas:</span>
-            <div class="ov-seg" id="ovMetric" role="group" aria-label="Métrica das linhas"><button data-m="cplq" class="on">Custo MQL</button><button data-m="cpl">CPL</button><button data-m="qlf">MQL</button><button data-m="txreal">% real</button><button data-m="leads">Leads</button><button data-m="sales">Vendas</button><button data-m="spend">Investimento</button></div>
+            <div class="ov-seg" id="ovMetric" role="group" aria-label="Métrica das linhas"><button data-m="cplq" class="on">Custo MQL</button><button data-m="cpl">CPL</button><button data-m="qlf">MQL</button><button data-m="txreal" class="rl">% real</button><button data-m="leads">Leads</button><button data-m="sales">Vendas</button><button data-m="spend">Investimento</button></div>
           </div>
         </div>
         <div class="ov-crumbbar"><span class="ov-lab">Filtro ativo:</span><span id="ovCrumb"></span><button class="ov-clear" id="ovClear" hidden>✕ limpar filtro</button></div>
