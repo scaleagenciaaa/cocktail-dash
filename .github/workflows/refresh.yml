@@ -28,6 +28,12 @@ jobs:
           git add -A
           if (git status --porcelain) {
             git commit -m ("auto: cloud " + (Get-Date -Format 'yyyy-MM-dd HH:mm'))
-            git pull --rebase origin main
-            git push
+            # se alguem publicou durante o build: fica o dado recem-calculado, tenta ate 3 vezes
+            for ($t=1; $t -le 3; $t++) {
+              git pull --rebase -X theirs origin main
+              git push
+              if ($LASTEXITCODE -eq 0) { break }
+              Start-Sleep -Seconds 5
+            }
+            if ($LASTEXITCODE -ne 0) { exit 1 }
           } else { Write-Host "sem mudancas" }
