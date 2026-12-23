@@ -753,6 +753,17 @@ function ApIssue($l,$k,$x,$a,$b){ $script:apIssues += [pscustomobject]@{l=$l;k=$
 function ApDate($t){ $t=Norm $t; if($t -notmatch '^(\d{1,2})/(\d{1,2})/(\d{4})'){ return '' }
   $dd=[int]$Matches[1]; $mm=[int]$Matches[2]; $yy=[int]$Matches[3]; if($mm -lt 1 -or $mm -gt 12 -or $yy -lt 2020 -or $yy -gt 2035 -or $dd -lt 1){ return '' }
   $dd=[Math]::Min($dd,[DateTime]::DaysInMonth($yy,$mm)); return ('{0}-{1:d2}-{2:d2}' -f $yy,$mm,$dd) }
+# DIA EM QUE A VENDA CONTA (23/12/2026). Normal = data do Cocktail. Venda que aparece na planilha em OUTRO MES, mais de 7 dias
+# depois do Cocktail (ex.: Cocktail 30/11 lancado em 22/12), ou sem data de Cocktail, ou com Cocktail futuro -> conta no mes em que
+# apareceu: dia do sinal se for desse mesmo mes e nao futuro, senao o dia em que apareceu ($fs). $fs='' = ja existia antes da regra.
+function ApCountDay($c,$t,$ren,$sd,$fs){
+  if($fs -eq '' -or $ren -eq 1){ return $c }
+  if($c -eq ''){ if($t -ne ''){ return '' } }   # texto (indicacao) continua fora do ROAS
+  elseif($c -le $fs){
+    $dias=([datetime]::ParseExact($fs,'yyyy-MM-dd',$null)-[datetime]::ParseExact($c,'yyyy-MM-dd',$null)).Days
+    if($c.Substring(0,7) -eq $fs.Substring(0,7) -or $dias -le 7){ return $c } }
+  if($sd -ne '' -and $sd -le $fs -and $sd.Substring(0,7) -eq $fs.Substring(0,7)){ return $sd }
+  return $fs }
 function ApAddM($iso,$k,$day){ $x=[datetime]::ParseExact($iso,'yyyy-MM-dd',$null); $y=$x.AddMonths($k); $dd=$(if($day -gt 0){$day}else{$x.Day})
   $dd=[Math]::Min($dd,[DateTime]::DaysInMonth($y.Year,$y.Month)); return ('{0}-{1:d2}-{2:d2}' -f $y.Year,$y.Month,$dd) }
 function ApFirst($n){ $w=((Norm $n) -split '\s+')[0]; if($w -eq ''){ return '' }; return $w }
@@ -797,6 +808,19 @@ if($Mode -eq 'all' -or $Mode -eq 'apice' -or $Mode -eq 'ascensao' -or $Mode -eq 
     $A_PARC=@(); for($k=0;$k -lt $ah.Count;$k++){ if($ah[$k] -match '^\d{1,2}\D{0,2} ?parc'){ $A_PARC+=$k } }
     Write-Host ("APICE: colunas nome={0} email={1} sit={2} coq={3} ent={4} valor={5} ciclo={6} vend={7} pf={8}/{9} sinal={10} dSinal={11} resto={12} dQuit={13} vParc={14} qtd={15} venc={16} parcelas={17}" -f $A_NOME,$A_EMAIL,$A_SIT,$A_COQ,$A_ENT,$A_VALOR,$A_CICLO,$A_VEND,$A_PF1,$A_PF2,$A_SINAL,$A_DSIN,$A_REST,$A_DQUIT,$A_VPARC,$A_QTD,$A_VENC,$A_PARC.Count)
     if($A_SIT -lt 0 -or $A_VALOR -lt 0){ $apFail=$true; Write-Host '::warning::APICE: faltou SITUACAO ou VALOR -> Apice mantem o arquivo anterior' }
+    # memoria das vendas ja vistas (vis = codigo anonimo -> [dia em que apareceu, cocktail, valor|vendedora]), guardada no proprio data-apice.js
+    $apToday=$nowBR.Substring(6,4)+'-'+$nowBR.Substring(3,2)+'-'+$nowBR.Substring(0,2); $visOld=@{}; $visNew=[ordered]@{}; $apNew=0
+    try{ $pj=[IO.File]::ReadAllText((Join-Path $root 'data-apice.js')); $pj=$pj.Substring($pj.IndexOf('{')).TrimEnd().TrimEnd(';') | ConvertFrom-Json
+      if($pj.vis){ foreach($q0 in $pj.vis.PSObject.Properties){ $visOld[$q0.Name]=@($q0.Value) } } }catch{ Write-Host "::warning::APICE: nao li a memoria de vendas ($($_.Exception.Message))" }
+    $visRow=@{}; if($A_NOME -ge 0){ for($i=$aHi+1;$i -lt $aRows.Count;$i++){ $r=$aRows[$i]; $nm=ACell $r $A_NOME; if($nm -eq '' -or (ACell $r $A_VALOR) -eq '' -or (Deaccent (ACell $r $A_SIT)) -notmatch 'ativ|cancel|finaliz|quitad|conclu'){ continue }
+      $k0=$(if($apHashed){$nm}else{NameHash (NameKey $nm)}); $k=$k0; $z=2; while($visNew.Contains($k)){ $k="$k0-$z"; $z++ }
+      $visNew[$k]=@('',(ACell $r $A_COQ),((ACell $r $A_VALOR)+'|'+(ACell $r $A_VEND))); $visRow[$i]=$k } }
+    $orf=New-Object System.Collections.Generic.List[string]; foreach($k in $visOld.Keys){ if(-not $visNew.Contains($k)){ $orf.Add($k) } }
+    foreach($k in @($visNew.Keys)){ if($visOld.Count -eq 0){ continue }
+      if($visOld.ContainsKey($k)){ $visNew[$k][0]=[string]$visOld[$k][0]; continue }
+      $m=$null; foreach($o in $orf){ if([string]$visOld[$o][1] -eq $visNew[$k][1] -and [string]$visOld[$o][2] -eq $visNew[$k][2]){ $m=$o; break } }   # nome corrigido na planilha = mesma venda
+      if($m){ $visNew[$k][0]=[string]$visOld[$m][0]; [void]$orf.Remove($m) } else{ $visNew[$k][0]=$apToday; $apNew++ } }
+    Write-Host ("APICE: memoria com {0} vendas | {1} nova(s) nesta leitura" -f $visNew.Count,$apNew)
     for($i=$aHi+1;$i -lt $aRows.Count -and -not $apFail;$i++){ $r=$aRows[$i]; $ln=$i+1   # numero da linha NA PLANILHA
       $em=(ACell $r $A_EMAIL).ToLower(); $nm=ACell $r $A_NOME; $sitT=Deaccent (ACell $r $A_SIT); $vTxt=ACell $r $A_VALOR
       if($em -eq '' -and $nm -eq ''){ continue }                                   # linha vazia / linha de TOTAL
@@ -811,6 +835,9 @@ if($Mode -eq 'all' -or $Mode -eq 'apice' -or $Mode -eq 'ascensao' -or $Mode -eq 
       $sd=ApDate (ACell $r $A_DSIN); if($sd -eq ''){ $sd=$(if($e -ne ''){$e}else{$d}) }
       $sel=ApFirst (ACell $r $A_VEND); $pf1=ACell $r $A_PF1; $pf2=ACell $r $A_PF2
       # 21/12: Apice da Mayara com coquetel 27/10 e sinal "10/01/2026" foi FECHADO em dezembro (lancado na planilha em 15/12) -> conta em dezembro (decisao do Erick)
+      $coq=$d; $fs=$(if($visRow.ContainsKey($i)){$visNew[$visRow[$i]][0]}else{''}); $d=ApCountDay $coq $t $ren $sd $fs
+      # 22/12: Apice da Mayra com coquetel 30/11 e sinal 11/12, lancado na planilha em 22/12 (antes da regra acima existir) -> conta em dezembro
+      if($d -eq '2026-11-30' -and $sel -match 'Mayra' -and $sd -eq '2026-12-11'){ $d='2026-12-11' }
       if($d -eq '2026-10-27' -and $sel -match 'Mayara' -and (ACell $r $A_DSIN) -eq '10/01/2026'){ $d='2026-12-15' }
       $venT=ACell $r $A_VENC; $ve=0; if($venT -match '(\d{1,2})'){ $ve=[int]$Matches[1] }
       if($sit -eq 'C'){ $apInativas++
@@ -849,7 +876,7 @@ if($Mode -eq 'all' -or $Mode -eq 'apice' -or $Mode -eq 'ascensao' -or $Mode -eq 
         elseif($cd.Count -gt $n -and $n -gt 1){ ApIssue $ln 'parcextra' '' $cd.Count $n } }   # mais datas que parcelas (prorrogadas/remarcadas): usei as primeiras
       if($d -eq '' -and $ren -eq 0){ ApIssue $ln 'nodate' $coqT 0 0 }
       $apSales+=[pscustomobject]@{d=$d;t=$t;v=[math]::Round($v,2);s=[math]::Round($s,2);sd=$sd;n=$n;p=[math]::Round($p,2);pd=[string[]]$pd.ToArray()
-        st=$sit;cy=$cy;ren=$ren;e=$e;f=$fT;sel=$sel;pf=$pf1;pp=$pf2;ve=$ve;l=$ln} }
+        st=$sit;cy=$cy;ren=$ren;e=$e;f=$fT;sel=$sel;pf=$pf1;pp=$pf2;ve=$ve;l=$ln;c=$coq;fs=$fs} }
   }
   # vendas manuais confirmadas: descontam as que JA apareceram na planilha (mesmo valor, data >= $AP_MANUAL.desde)
   $apManIn=0; foreach($x in $apSales){ $dx=$(if($x.d -ne ''){$x.d}elseif($x.e -ne ''){$x.e}else{$x.sd}); if([math]::Abs($x.v-$AP_MANUAL.v) -lt 1 -and $dx -ge $AP_MANUAL.desde){ $apManIn++ } }
@@ -1019,7 +1046,7 @@ if($Mode -eq 'all' -or $Mode -eq 'apice' -or $Mode -eq 'ascensao'){
   $apice=[pscustomobject]@{ generatedAt=$nowIso; generatedAtBR=$nowBR; fonte='Vendas Mastermind - Vendas Geral'
     ativas=$apAtivas; ativasN=$apAtivaN; finalizadas=$apFinal; inativas=$apInativas; canceladas=$apInativas; renovacoes=$apRen
     manual=[pscustomobject]@{ n=$apManLeft; confirmadas=$AP_MANUAL.n; naPlanilha=$apManIn; v=$AP_MANUAL.v; d=$AP_MANUAL.d }
-    sales=@($apSales); canc=@($apCanc); issues=@($apIssues) }
+    sales=@($apSales); canc=@($apCanc); issues=@($apIssues); vis=$visNew }
   if(($Mode -eq 'all' -or $Mode -eq 'apice') -and -not $apFail){ WriteJs 'data-apice.js' 'DASH_APICE' $apice }
 
   # --- ASCENSAO: escada de valor Trafego -> Cocktail -> Apice. Valor REAL de cada participante (VALOR da planilha) ---

@@ -1183,6 +1183,8 @@ const cxDMes = s => { const d=parseD(s); return `${d.getDate()} ${MES[d.getMonth
 const m0 = v => 'R$ '+nf0.format(Math.round(v||0));
 const n1 = v => (v||0).toLocaleString('pt-BR',{maximumFractionDigits:1});
 const CX_AP = (()=>{ const m=new Map(); for(const s of AP_SALES){ if(!s.d) continue; const o=m.get(s.d)||{n:0,v:0}; o.n++; o.v+=s.v; m.set(s.d,o); } return m; })();
+// por EVENTO: vale a data do Cocktail (c), mesmo quando a venda conta em outro mês (d)
+const CX_APE = (()=>{ const m=new Map(); for(const s of AP_SALES){ const k=s.c||s.d; if(!k) continue; const o=m.get(k)||{n:0,v:0}; o.n++; o.v+=s.v; m.set(k,o); } return m; })();
 function cxEvents(){ const open=state.end>=DMAX;
   return arr(DATAS.events).filter(e=>e.dateKey>=state.start && (open || e.dateKey<=state.end)).slice().sort((a,b)=>a.dateKey<b.dateKey?-1:1); }
 function bizDays(a,b){ let n=0; for(let d=addDays(parseD(a),1), e=parseD(b); d<=e; d=addDays(d,1)){ const w=d.getDay(); if(w>0 && w<6) n++; } return n; }   // dias úteis depois de a até b
@@ -1232,13 +1234,13 @@ function renderCxHero(){
   const el=document.getElementById('cxHero'); if(!el) return;
   const evs=cxEvents(), meta=DATAS.meta||30;
   let seats=0,conv=0,rev=0,apN=0,apV=0,donePaid=0,doneAp=0;
-  for(const e of evs){ const c=e.conv||0, a=CX_AP.get(e.dateKey)||{n:0,v:0};
+  for(const e of evs){ const c=e.conv||0, a=CX_APE.get(e.dateKey)||{n:0,v:0};
     seats+=e.vendas; conv+=c; rev+=e.revenue; apN+=a.n; apV+=a.v;
     if(e.dateKey<CX_TODAY){ donePaid+=e.vendas-c; doneAp+=a.n; } }
   const paid=seats-conv, cur=sumDaily(state.start,state.end);
   const nextEv=evs.find(e=>e.dateKey>=CX_TODAY);
   const range=evs.length ? `${evs.length} ${evs.length===1?'Cocktail':'Cocktails'} · ${cxDM(evs[0].dateKey)} → ${cxDM(evs[evs.length-1].dateKey)}${state.end>=DMAX&&nextEv?' · inclui os próximos':''}` : 'Nenhum Cocktail com data no período';
-  const cols=evs.map(e=>{ const c=e.conv||0, p=e.vendas-c, a=CX_AP.get(e.dateKey)||{n:0,v:0}, ak=Math.min(a.n,p);
+  const cols=evs.map(e=>{ const c=e.conv||0, p=e.vendas-c, a=CX_APE.get(e.dateKey)||{n:0,v:0}, ak=Math.min(a.n,p);
     const cells=[]; for(let i=0;i<p-ak;i++) cells.push('p'); for(let i=0;i<ak;i++) cells.push('a'); for(let i=0;i<c;i++) cells.push('c');
     while(cells.length<meta) cells.push('e');
     const st=e.dateKey<CX_TODAY?['realizado','']:(e.dateKey===CX_TODAY?['hoje','hoje']:['aberto','']);
@@ -1289,7 +1291,7 @@ function renderCxLot(){
   const el=document.getElementById('cxLot'); if(!el) return;
   const evs=cxEvents(), meta=DATAS.meta||30;
   if(!evs.length){ el.innerHTML='<tbody><tr><td class="cx-empty">Nenhum Cocktail com data no período selecionado.</td></tr></tbody>'; return; }
-  const X=evs.map(e=>{ const c=e.conv||0, a=CX_AP.get(e.dateKey)||{n:0,v:0}, falta=Math.max(0,meta-e.vendas);
+  const X=evs.map(e=>{ const c=e.conv||0, a=CX_APE.get(e.dateKey)||{n:0,v:0}, falta=Math.max(0,meta-e.vendas);
     const st=e.dateKey<CX_TODAY?'done':(e.dateKey===CX_TODAY?'today':'open');
     return {e,c,p:e.vendas-c,a,falta,st,bd:st==='open'?bizDays(CX_TODAY,e.dateKey):0}; });
   const T=X.reduce((t,x)=>{ t.occ+=x.e.vendas; t.p+=x.p; t.c+=x.c; t.falta+=x.falta; t.rev+=x.e.revenue; if(x.st==='done'){ t.apn+=x.a.n; t.apv+=x.a.v; } return t; },{occ:0,p:0,c:0,falta:0,rev:0,apn:0,apv:0});
